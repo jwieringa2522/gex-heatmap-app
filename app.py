@@ -3723,19 +3723,24 @@ def email_welcome_run(key: str = ""):
 
 
 REFERRAL_EMAIL_SUBJECT = "Your referral link"
-REF_EMAIL_STATUSES = ("active", "trialing", "lifetime")
+# Monthly reminder rule (Justin's order, Dec 1 2026, supersedes the
+# Nov 18 2026 once-ever / refund-window timing): the referral email
+# goes to current subscribers only (status active - a trialing
+# member is not eligible until their trial has expired and the
+# first charge has landed), at most once per member per 30 days.
+REF_EMAIL_STATUSES = ("active",)
 REF_EMAIL_TEST_SKIP = {"jgwwinnipeg@yahoo.com"}
-# Referral links go out only after the member's refund window has
-# expired (Justin's order, Nov 18 2026): the window is 3 days from
-# the first charge.
+REF_EMAIL_MIN_GAP_SECS = 30 * 86400
+# Kept for the record: the old Nov 18 2026 rule sent the email once
+# per member ever, only after a 3-day window from the first charge.
 REFUND_WINDOW_SECS = 3 * 86400
 
 
 def _referral_email_compose(sub: dict) -> tuple[str, str]:
-    """The referral follow-up email (Justin's order, Nov 13 2026):
-    one per member, sent only once their refund window has expired,
-    carrying their personal /ref/<code> link and the plain program
-    explanation."""
+    """The referral email (Justin's order, Nov 13 2026): carries the
+    member's personal /ref/<code> link and the plain program
+    explanation. Since Dec 1 2026 it is a monthly reminder to
+    current subscribers past their trial (see email_referral_run)."""
     code = sub.get("ref_code") or ""
     body = f"""Hi - here is your personal referral link:
 {GATE_BASE}/ref/{code}
@@ -3751,9 +3756,9 @@ SpyBeforeYouBuy"""
 
 
 def _stripe_ref_email_ts(sub_id):
-    """Durable referral-email marker on the Stripe subscription
+    """Durable last-sent marker on the Stripe subscription
     (metadata.ref_email_sent_ts) - same pattern as welcome_sent_ts,
-    so a database wipe can never cause a second send."""
+    so a database wipe can never cause an early resend."""
     if not STRIPE_SECRET_KEY or not sub_id or SBYB_TEST_MODE:
         return None
     try:
@@ -3809,15 +3814,38 @@ def _refund_window_end(sub_id, created_ts):
     return float(charge_ts) + REFUND_WINDOW_SECS
 
 
+def _first_charge_ts(sub_id, created_ts):
+    """Epoch of the member's first charge, or None. Paid upfront,
+    the charge lands at signup. Still trialing, there is no charge
+    yet, so None. Converted from a trial, the charge lands at
+    trial_end. No subscription on file, the row's created_ts is the
+    purchase moment. None also when Stripe cannot be read - fail
+    closed, never send early."""
+    if not sub_id:
+        return float(created_ts) if created_ts else None
+    try:
+        sub = _stripe_get(f"subscriptions/{sub_id}")
+    except Exception as e:
+        print(f"[email] first-charge check failed for {sub_id}: "
+              f"{e}", flush=True)
+        return None
+    if (sub.get("status") or "") == "trialing":
+        return None
+    charge_ts = sub.get("trial_end") or sub.get("created") \
+        or created_ts
+    return float(charge_ts) if charge_ts else None
+
+
 @app.post("/email/referral-run")
 def email_referral_run(key: str = ""):
-    """Keyed: send the one-time referral-link email to every member
-    in good standing whose refund window has expired (3 days from
-    the first charge; a trialing member's window starts when the
-    trial converts) and who has not been sent it yet. Sent once per
-    member, ever - the durable marker is the Stripe subscription
-    metadata, mirrored in the app record. Lifetime members never
-    get this email (Justin's order Nov 24, 2026)."""
+    """Keyed: send the referral-link email as a MONTHLY reminder
+    (Justin's order Dec 1, 2026). Eligible: current subscribers
+    (status active) whose trial has expired - the first charge has
+    landed - and who have not been sent it in the last 30 days.
+    The last-sent marker is the Stripe subscription metadata,
+    mirrored in the app record, so a database wipe can never cause
+    an early resend. Lifetime members never get this email
+    (Justin's order Nov 24, 2026)."""
     if not _key_ok(key):
         return JSONResponse({"detail": "not found"}, status_code=404)
     con = _subs_db()
@@ -3836,33 +3864,34 @@ def email_referral_run(key: str = ""):
                     {"email": email,
                      "reason": "lifetime - no referral email"})
                 continue
+            if status == "trialing":
+                skipped.append({"email": email,
+                                "reason": "still on trial"})
+                continue
             if status not in REF_EMAIL_STATUSES:
                 continue
             if (email or "").strip().lower() in REF_EMAIL_TEST_SKIP:
                 skipped.append({"email": email, "reason": "tester row"})
                 continue
-            if sent_ts:
-                continue
+            last_sent = sent_ts or 0
             if sub_id:
                 durable = _stripe_ref_email_ts(sub_id)
-                if durable:
+                if durable and durable > last_sent:
+                    last_sent = durable
                     con.execute(
                         "UPDATE site_subs SET ref_email_sent_ts=? "
                         "WHERE email=?", (durable, email))
                     con.commit()
-                    skipped.append(
-                        {"email": email,
-                         "reason": "already sent (Stripe record)"})
-                    continue
-            if not created_ts:
-                skipped.append({"email": email,
-                                "reason": "no start date on file"})
-                continue
-            win_end = _refund_window_end(sub_id, created_ts)
-            if win_end is None or now < win_end:
+            if last_sent and \
+                    now - last_sent < REF_EMAIL_MIN_GAP_SECS:
                 skipped.append(
                     {"email": email,
-                     "reason": "refund window not expired"})
+                     "reason": "already sent this month"})
+                continue
+            if _first_charge_ts(sub_id, created_ts) is None:
+                skipped.append(
+                    {"email": email,
+                     "reason": "first charge not confirmed"})
                 continue
             code = _ref_code(email)
             if not code or len(code) != 8:
