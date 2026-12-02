@@ -5718,6 +5718,7 @@ EXIT_LIKED = ("The daily Gamma Brief and SPY levels",
               "Nothing stood out")
 EXIT_REASONS = ("Too expensive", "I did not use it enough",
                 "Not enough trades for my style",
+                "Not enough day trades",
                 "It is missing something I need",
                 "I found something else I like better",
                 "Taking a break from trading", "Other")
