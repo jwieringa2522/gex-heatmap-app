@@ -17,6 +17,7 @@ import hmac
 import json
 import os
 import re
+import secrets
 import sqlite3
 import threading
 import time
@@ -122,18 +123,28 @@ def session_user(request: Request) -> dict | None:
         u = signer.loads(tok)
     except (BadSignature, BadData):
         return None
-    if not isinstance(u, dict) or "tg_id" not in u:
+    if not isinstance(u, dict):
         return None
-    if not is_channel_member(int(u["tg_id"])):
-        return None
-    return u
+    if "tg_id" in u:
+        if not is_channel_member(int(u["tg_id"])):
+            return None
+        return u
+    # Email sign-in session (Dec 2 2026): re-check the subscription
+    # the way Telegram sessions re-check channel membership - once
+    # the sub lapses, the session stops working.
+    email = (u.get("email") or "").strip().lower()
+    if email and _email_session_live(email):
+        return {"tg_id": _email_pseudo_id(email),
+                "username": email, "first_name": email,
+                "email": email, "via": "email"}
+    return None
 
 
 def need_user(request: Request):
     u = session_user(request)
     if not u:
         return None, JSONResponse(
-            {"detail": "Login with Telegram and join the channel to use this tool."},
+            {"detail": "Log in with Telegram (channel members) or with your subscription email to use this tool."},
             status_code=403)
     return u, None
 
@@ -275,6 +286,13 @@ LOGIN_PAGE = """<!DOCTYPE html>
     <h2 style="margin-top:0;">Members-only GEX Heatmaps</h2>
     <p>This tool is for Spy Before You Buy channel members.<br>Log in with Telegram to check your membership.</p>
     __WIDGET__
+    <div style="margin:26px 0 6px;color:#555;font-size:13px;">- or -</div>
+    <p>No Telegram? If you subscribed on the website, sign in with your subscription email instead:</p>
+    <form method="post" action="/api/email-login" style="margin-top:10px;">
+      <input type="email" name="email" required placeholder="you@example.com"
+             style="width:100%;box-sizing:border-box;padding:12px;border-radius:8px;border:1px solid #1c232e;background:#000;color:#fff;font-size:15px;">
+      <button type="submit" style="margin-top:10px;width:100%;padding:12px;border:0;border-radius:8px;background:#30857a;color:#fff;font-size:15px;font-weight:600;cursor:pointer;">Email me a sign-in link</button>
+    </form>
   </div>
   <div class="foot">More from <a href="https://x.com/spybef0rey0ubuy">@spybef0rey0ubuy</a></div>
 </div></body></html>
@@ -728,7 +746,10 @@ def index(request: Request):
     u = session_user(request)
     if not u:
         return login_page()
-    name = "@" + u["username"] if u.get("username") else u.get("first_name", "member")
+    if u.get("via") == "email":
+        name = u.get("email", "member")
+    else:
+        name = "@" + u["username"] if u.get("username") else u.get("first_name", "member")
     return APP_PAGE.replace("__NAME__", name)
 
 
@@ -759,6 +780,160 @@ def tg_auth(request: Request):
 def logout():
     resp = RedirectResponse("/", status_code=302)
     resp.delete_cookie("sbyb_session")
+    return resp
+
+
+# ---------- email sign-in (magic link, Dec 2 2026) ----------
+# Second login path alongside Telegram, for website subscribers
+# without Telegram (Justin's order, Dec 2 2026). Fail-closed: only
+# an email with a LIVE site_subs record (active / trialing /
+# lifetime) is ever sent a link, and the request form always
+# answers with the same generic page so it never leaks who is or
+# is not a subscriber. The link carries a one-time token (30-minute
+# expiry, stored hashed); clicking it sets the same 30-day
+# sbyb_session cookie the Telegram login sets, carrying the email
+# identity. Email sessions re-check subscription liveness the way
+# Telegram sessions re-check channel membership (session_user).
+EMAIL_TOKEN_TTL = 30 * 60
+EMAIL_LIVE_STATUSES = ("active", "trialing", "lifetime")
+
+
+def _email_sub_live(email: str) -> bool:
+    """True when site_subs holds a live subscription for this email.
+    Cancel-at-period-end rows keep their live status until the
+    period actually ends (the webhook flips them to 'canceled'
+    then); refunded rows read 'refunded'. Fail closed on error."""
+    try:
+        con = _subs_db()
+        try:
+            row = con.execute(
+                "SELECT status FROM site_subs WHERE LOWER(email)=?",
+                (email.strip().lower(),)).fetchone()
+        finally:
+            con.close()
+    except Exception:
+        return False
+    return bool(row) and row[0] in EMAIL_LIVE_STATUSES
+
+
+_email_live_cache: dict[str, tuple[bool, float]] = {}
+
+
+def _email_session_live(email: str) -> bool:
+    """Cached liveness re-check for email sessions - same idea and
+    interval as the channel-membership re-check, so a lapsed
+    subscription stops the session within minutes."""
+    now = time.time()
+    key = email.strip().lower()
+    hit = _email_live_cache.get(key)
+    if hit and now - hit[1] < MEMBER_TTL:
+        return hit[0]
+    ok = _email_sub_live(key)
+    _email_live_cache[key] = (ok, now)
+    return ok
+
+
+def _email_pseudo_id(email: str) -> int:
+    """Stable negative stand-in tg_id for an email identity, so
+    quota and build tracking (keyed on tg_id) work unchanged and
+    can never collide with a real Telegram user id (positive)."""
+    h = hashlib.sha256(email.strip().lower().encode()).hexdigest()
+    return -(int(h[:12], 16) % 900_000_000_000 + 1)
+
+
+def _email_tokens_db():
+    con = _db()
+    con.execute("""CREATE TABLE IF NOT EXISTS email_login_tokens
+                   (token_hash TEXT PRIMARY KEY, email TEXT,
+                    expires_ts REAL, used_ts REAL, created_ts REAL)""")
+    return con
+
+
+def _email_login_page(msg: str) -> HTMLResponse:
+    return HTMLResponse(
+        "<body style='background:#000;color:#fff;font-family:sans-serif;"
+        "text-align:center;padding:60px'>"
+        "<h2>Spy Before You Buy - GEX Heatmap</h2>"
+        f"<p>{msg}</p>"
+        "<p><a style='color:#30857a' href='/'>Back to the app</a></p>"
+        "</body>")
+
+
+@app.post("/api/email-login")
+async def email_login(request: Request):
+    from urllib.parse import parse_qs
+    form = parse_qs((await request.body()).decode("utf-8", "replace"))
+    email = (form.get("email", [""])[0] or "").strip().lower()
+    generic = _email_login_page(
+        "If that email has an active subscription, a sign-in link "
+        "is on its way. Check your inbox (and junk folder) - the "
+        "link works once and expires in 30 minutes.")
+    if not _fl_email_ok(email) or not _email_sub_live(email):
+        return generic
+    con = _email_tokens_db()
+    try:
+        row = con.execute(
+            "SELECT MAX(created_ts) FROM email_login_tokens "
+            "WHERE email=?", (email,)).fetchone()
+        if row and row[0] and time.time() - row[0] < 60:
+            return generic  # one live link per email per minute
+        token = secrets.token_urlsafe(32)
+        th = hashlib.sha256(token.encode()).hexdigest()
+        con.execute(
+            "UPDATE email_login_tokens SET used_ts=? "
+            "WHERE email=? AND used_ts IS NULL", (time.time(), email))
+        con.execute(
+            "INSERT INTO email_login_tokens(token_hash, email, "
+            "expires_ts, used_ts, created_ts) VALUES(?,?,?,?,?)",
+            (th, email, time.time() + EMAIL_TOKEN_TTL, None,
+             time.time()))
+        con.commit()
+    finally:
+        con.close()
+    link = (f"{PUBLIC_URL}/api/email-auth?token={token}" if PUBLIC_URL
+            else f"/api/email-auth?token={token}")
+    _resend_send(
+        email, "Your SpyBeforeYouBuy sign-in link",
+        "Here is your sign-in link for the SpyBeforeYouBuy GEX "
+        "heatmap app:\n\n"
+        f"{link}\n\n"
+        "Tap it to sign in - it works once and expires in 30 "
+        "minutes. If you did not ask for this, you can ignore "
+        "this email.\n\n"
+        "SpyBeforeYouBuy")
+    return generic
+
+
+@app.get("/api/email-auth")
+def email_auth(token: str = ""):
+    bad = _email_login_page(
+        "That sign-in link does not work - it may have expired or "
+        "already been used. Go back to the app and ask for a "
+        "fresh one.")
+    if not token:
+        return bad
+    th = hashlib.sha256(token.encode()).hexdigest()
+    con = _email_tokens_db()
+    try:
+        row = con.execute(
+            "SELECT email, expires_ts, used_ts FROM "
+            "email_login_tokens WHERE token_hash=?", (th,)).fetchone()
+        if not row or row[2] is not None or row[1] < time.time():
+            return bad
+        email = row[0]
+        if not _email_sub_live(email):
+            return bad
+        con.execute(
+            "UPDATE email_login_tokens SET used_ts=? "
+            "WHERE token_hash=?", (time.time(), th))
+        con.commit()
+    finally:
+        con.close()
+    sess = signer.dumps({"email": email, "via": "email"})
+    resp = RedirectResponse("/", status_code=302)
+    resp.set_cookie("sbyb_session", sess, httponly=True, samesite="lax",
+                    max_age=30 * 24 * 3600,
+                    secure=PUBLIC_URL.startswith("https://"))
     return resp
 
 
