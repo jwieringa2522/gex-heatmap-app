@@ -856,6 +856,9 @@ def _subs_db():
         con.execute("ALTER TABLE site_subs ADD COLUMN trial_repeat INTEGER")
     if "canceled_ts" not in cols:
         con.execute("ALTER TABLE site_subs ADD COLUMN canceled_ts REAL")
+    if "cancel_at_period_end" not in cols:
+        con.execute("ALTER TABLE site_subs ADD COLUMN "
+                    "cancel_at_period_end INTEGER DEFAULT 0")
     # Referral program "give a month, get a month" (Nov 7 2026).
     # referred_by / ref_state / first_charge_ts live on the friend's
     # row; ref_bank / ref_earned on the referrer's row. The durable
@@ -1328,9 +1331,11 @@ def _on_subscription_updated(con, obj):
             period_end = items[0].get("current_period_end")
     con.execute(
         """UPDATE site_subs SET status=?, current_period_end=?,
-           stripe_subscription_id=?, updated_ts=? WHERE email=?""",
-        (obj.get("status"), period_end,
-         obj.get("id"), time.time(), email))
+           stripe_subscription_id=?, cancel_at_period_end=?,
+           updated_ts=? WHERE email=?""",
+        (obj.get("status"), period_end, obj.get("id"),
+         1 if obj.get("cancel_at_period_end") else 0,
+         time.time(), email))
     # Self-heal: a subscriber entitled to Telegram access who still
     # has no invite (checkout-time mint failed) gets one minted here.
     _ensure_invite(con, email)
@@ -2174,7 +2179,7 @@ def stripe_subs(key: str = ""):
                welcome_sent_ts, trial_repeat, referred_by, ref_state,
                first_charge_ts, ref_bank, ref_earned, ref_earned_ts,
                ref_applied_ts, ref_email_sent_ts, cancel_reason,
-               canceled_ts, ref_note
+               canceled_ts, cancel_at_period_end, ref_note
                FROM site_subs""").fetchall()
         flags = {r[0]: (r[1], r[2], r[3]) for r in con.execute(
             "SELECT key, trial_used_ts, refund_used_ts, save_used_ts "
@@ -2187,7 +2192,7 @@ def stripe_subs(key: str = ""):
             "welcome_sent_ts", "trial_repeat", "referred_by", "ref_state",
             "first_charge_ts", "ref_bank", "ref_earned", "ref_earned_ts",
             "ref_applied_ts", "ref_email_sent_ts", "cancel_reason",
-            "canceled_ts", "ref_note")
+            "canceled_ts", "cancel_at_period_end", "ref_note")
     subs = []
     for r in rows:
         d = dict(zip(cols, r))
@@ -4025,6 +4030,23 @@ def stripe_cancel_sub(payload: dict, key: str = ""):
     print(f"[stripe] cancel {'IMMEDIATE' if immediate else 'at period end'}"
           f": {email} sub={sub_id} status={sub.get('status')} "
           f"period_end={period_end}", flush=True)
+    if not immediate and sub.get("cancel_at_period_end"):
+        # Stamp the row now so the subs feed tells the truth even
+        # before the subscription.updated webhook lands.
+        try:
+            con = _subs_db()
+            try:
+                con.execute(
+                    """UPDATE site_subs SET cancel_at_period_end=1,
+                       canceled_ts=COALESCE(canceled_ts, ?),
+                       updated_ts=? WHERE email=?""",
+                    (time.time(), time.time(), email))
+                con.commit()
+            finally:
+                con.close()
+        except Exception as e:
+            print(f"[stripe] cancel stamp failed for {email}: {e}",
+                  flush=True)
     return {"email": email, "subscription": sub_id,
             "status": sub.get("status"),
             "cancel_at_period_end": sub.get("cancel_at_period_end"),
@@ -4907,10 +4929,11 @@ def _self_heal_subs():
                            checkout_session_id, invite_link,
                            current_period_end, created_ts, updated_ts,
                            tv_username, welcome_sent_ts, canceled_ts,
+                           cancel_at_period_end,
                            referred_by, ref_state, first_charge_ts,
                            ref_bank, ref_earned, ref_earned_ts,
                            ref_applied_ts, ref_note)
-                       VALUES(?,?,?,?,?,?,?,?,?,?,?,?,?,?,?,?,?,?,?,?,?)
+                       VALUES(?,?,?,?,?,?,?,?,?,?,?,?,?,?,?,?,?,?,?,?,?,?)
                        ON CONFLICT(email) DO UPDATE SET
                          plan=excluded.plan,
                          status=CASE WHEN site_subs.status='refunded'
@@ -4930,6 +4953,8 @@ def _self_heal_subs():
                          canceled_ts=COALESCE(
                              excluded.canceled_ts,
                              site_subs.canceled_ts),
+                         cancel_at_period_end=
+                             excluded.cancel_at_period_end,
                          tv_username=COALESCE(
                              site_subs.tv_username,
                              excluded.tv_username),
@@ -4964,7 +4989,9 @@ def _self_heal_subs():
                     (email, plan, sub.get("status"), customer.get("id"),
                      sub.get("id"), None, None, period_end, sub_created,
                      now, tv_restore, meta_welcomed,
-                     sub.get("canceled_at"), ref_by, ref_state_v,
+                     sub.get("canceled_at"),
+                     1 if sub.get("cancel_at_period_end") else 0,
+                     ref_by, ref_state_v,
                      ref_charge, ref_bank_v, ref_earned_v,
                      ref_earned_ts_v, ref_applied_ts_v, ref_note_v))
                 healed += 1
