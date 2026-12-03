@@ -1499,6 +1499,14 @@ def _on_subscription_updated(con, obj):
     email = _find_sub(con, obj)
     if not email:
         return
+    _row = con.execute(
+        "SELECT status FROM site_subs WHERE email=?",
+        (email,)).fetchone()
+    if _row and _row[0] == "lifetime":
+        # A Lifetime record (e.g. a /switch Lifetime conversion):
+        # late events for the old recurring subscription, found
+        # via the customer fallback, must not touch it.
+        return
     # Newer Stripe API versions moved current_period_end off the
     # subscription object onto its items - fall back so the roster
     # sync keeps seeing the real period end.
@@ -1568,6 +1576,13 @@ def _on_subscription_updated(con, obj):
 def _on_subscription_deleted(con, obj):
     email = _find_sub(con, obj)
     if email:
+        _row = con.execute(
+            "SELECT status FROM site_subs WHERE email=?",
+            (email,)).fetchone()
+        if _row and _row[0] == "lifetime":
+            # Lifetime record - the deleted subscription is the
+            # old recurring one from a Lifetime conversion.
+            return
         con.execute(
             """UPDATE site_subs SET status='canceled',
                current_period_end=?, canceled_ts=?, updated_ts=?
@@ -4253,12 +4268,14 @@ def stripe_cancel_sub(payload: dict, key: str = ""):
 # identity has not already used a switch offer (sbyb_switch_used_ts,
 # the same identity machinery as the cancel-save one-time lock).
 SWITCH_OFFER_TAG = "switch-offer"
-SWITCH_PLAN_ORDER = {"monthly": 1, "quarterly": 2, "yearly": 3}
+SWITCH_PLAN_ORDER = {"monthly": 1, "quarterly": 2, "yearly": 3,
+                     "lifetime": 4}
 SWITCH_PLAN_CENTS = {"monthly": 2000, "quarterly": 4500,
-                     "yearly": 15000}
+                     "yearly": 15000, "lifetime": 50000}
 SWITCH_PLAN_BLURB = {"monthly": "$20.00/month",
                      "quarterly": "$45.00 every 3 months",
-                     "yearly": "$150.00/year"}
+                     "yearly": "$150.00/year",
+                     "lifetime": "$500.00 one time"}
 _SWITCH_OFFER_CACHE = {"data": None, "ts": 0.0}
 _SWITCH_INPUT = ('style="padding:12px 16px;border-radius:8px;'
                  'border:1px solid #3a4542;background:#111;'
@@ -4560,6 +4577,83 @@ def _fmt_cents(c):
     return f"${c / 100:,.2f}"
 
 
+def _lifetime_quote(ctx):
+    """Lifetime switch math: the $500 one-time price, minus the
+    offer percent, minus the unused-days value of the current
+    plan (its price prorated over the paid period still left -
+    the same proration idea as the recurring path, computed from
+    the subscription's paid period). Trialing members have paid
+    nothing yet, so their credit is 0."""
+    sub, offer = ctx["sub"], ctx["offer"]
+    price = SWITCH_PLAN_CENTS["lifetime"]
+    pct_off = int(round(price * (offer["percent"] or 0) / 100))
+    credit = 0
+    if sub.get("status") != "trialing":
+        item = ctx["item"]
+        start = (item.get("current_period_start")
+                 or sub.get("current_period_start"))
+        end = (item.get("current_period_end")
+               or sub.get("current_period_end"))
+        cur_price = SWITCH_PLAN_CENTS.get(ctx["cur_key"])
+        if start and end and cur_price and end > start:
+            frac = (float(end) - time.time()) / (float(end)
+                                                  - float(start))
+            credit = int(round(cur_price
+                               * max(0.0, min(1.0, frac))))
+    return {"price_cents": price, "percent_off_cents": pct_off,
+            "credit_cents": credit,
+            "charge_cents": max(0, price - pct_off - credit)}
+
+
+def _switch_charge_lifetime(ctx, lq):
+    """Charge the exact quoted Lifetime amount to the member's
+    card on file (off-session PaymentIntent - no checkout, so the
+    member can never be charged a cent more than the quote).
+    Returns (payment_intent, problem). A zero charge skips the
+    charge entirely."""
+    if lq["charge_cents"] <= 0:
+        return ({"id": "free", "status": "succeeded"}, None)
+    customer = ctx["row"]["stripe_customer_id"]
+    pm = None
+    try:
+        pms = _stripe_get(
+            f"payment_methods?customer={customer}&type=card&limit=1"
+        ).get("data") or []
+        if pms:
+            pm = pms[0].get("id")
+    except Exception:
+        pm = None
+    if not pm:
+        return (None, "I could not find a card on file for your "
+                      f"subscription. Email {SUPPORT_EMAIL} and I "
+                      "will switch you by hand.")
+    try:
+        pi = _stripe_post("payment_intents", {
+            "amount": str(lq["charge_cents"]), "currency": "usd",
+            "customer": customer, "payment_method": pm,
+            "off_session": "true", "confirm": "true",
+            "description": "SpyBeforeYouBuy Lifetime - plan switch",
+            "metadata[sbyb_switch]": "lifetime",
+            "metadata[sbyb_from]": ctx["cur_key"]})
+    except Exception as e:
+        print(f"[switch] lifetime charge failed for "
+              f"{ctx['row']['email']}: {e}", flush=True)
+        return (None, "Your card did not accept the charge, so "
+                      "nothing was changed - your current plan is "
+                      f"untouched. Email {SUPPORT_EMAIL} and I "
+                      "will sort it out.")
+    if pi.get("status") != "succeeded":
+        print(f"[switch] lifetime charge not completed for "
+              f"{ctx['row']['email']}: status={pi.get('status')}",
+              flush=True)
+        return (None, "Your card needs a quick confirmation I "
+                      "cannot do here, so nothing was changed - "
+                      "your current plan is untouched. Email "
+                      f"{SUPPORT_EMAIL} and I will switch you by "
+                      "hand.")
+    return (pi, None)
+
+
 _SWITCH_FORM = """<p>Switch to a longer plan with a switch code
 from the Telegram offer. Enter the email you subscribed with, the
 switch code, and the plan you want.</p>
@@ -4571,6 +4665,7 @@ __STYLE__></p>
 <p><select name="to_plan" __STYLE__>
 <option value="quarterly">Quarterly - $45.00 every 3 months</option>
 <option value="yearly">Yearly - $150.00/year</option>
+<option value="lifetime">Lifetime - $500.00 one time</option>
 </select></p>
 <p><button class="btn" type="submit" style="border:0;cursor:pointer">SEE MY SWITCH PRICE</button></p>
 </form>""".replace("__STYLE__", _SWITCH_INPUT)
@@ -4602,6 +4697,47 @@ async def switch_quote(request: Request):
                 f'<div class="big">Not this time.</div><p>{problem}'
                 "</p>" + _SWITCH_FORM)
         offer = ctx["offer"]
+        if to_plan == "lifetime":
+            lq = _lifetime_quote(ctx)
+            token = signer.dumps(
+                {"e": email, "t": "lifetime",
+                 "c": offer["coupon_id"], "exp": time.time() + 900})
+            trial_line = (
+                "<p>You are on a free trial, so there is no paid "
+                "time to credit. Paying for Lifetime ends the "
+                "trial - you keep full access as a Lifetime "
+                "member.</p>"
+                if ctx["sub"].get("status") == "trialing" else "")
+            body = (
+                '<div class="big">Your Lifetime price.</div>'
+                f"<p>From {ctx['cur_key'].capitalize()} "
+                f"({SWITCH_PLAN_BLURB[ctx['cur_key']]}) to "
+                "Lifetime - one payment, no renewals, ever.</p>"
+                f"<p>Lifetime price: "
+                f"{_fmt_cents(lq['price_cents'])}<br>"
+                f"{offer['percent']}% off: "
+                f"-{_fmt_cents(lq['percent_off_cents'])}<br>"
+                f"Credit for your unused time: "
+                f"-{_fmt_cents(lq['credit_cents'])}</p>"
+                f'<p><b>One-time charge: '
+                f"{_fmt_cents(lq['charge_cents'])}</b>, charged to "
+                "the card on your subscription when you confirm. "
+                "The moment it goes through, your "
+                f"{ctx['cur_key'].capitalize()} subscription is "
+                "cancelled - you will never be billed for it "
+                "again.</p>"
+                f"{trial_line}"
+                "<p>Nothing changes until you confirm, and if "
+                "the charge does not go through, nothing changes "
+                "at all.</p>"
+                '<form method="post" action="/switch/confirm">'
+                f'<input type="hidden" name="token" value="{token}">'
+                '<p><button class="btn" type="submit" '
+                'style="border:0;cursor:pointer">CONFIRM SWITCH'
+                "</button></p></form>"
+                f'<div class="small">Questions? Email '
+                f"{SUPPORT_EMAIL}</div>")
+            return _switch_page(body)
         pdate = int(time.time())
         try:
             preview = _switch_preview(ctx, to_plan, pdate)
@@ -4698,6 +4834,74 @@ async def switch_confirm(request: Request):
             return _switch_page(
                 f'<div class="big">Not this time.</div><p>{problem}'
                 "</p>" + _SWITCH_FORM)
+        if to_plan == "lifetime":
+            # Payment FIRST, and only on a confirmed payment:
+            # stamp, cancel the recurring subscription, flip the
+            # record to Lifetime. A failed or abandoned charge
+            # leaves the recurring subscription untouched.
+            lq = _lifetime_quote(ctx)
+            pi, charge_problem = _switch_charge_lifetime(ctx, lq)
+            if charge_problem:
+                return _switch_page(
+                    '<div class="big">Not this time.</div><p>'
+                    f"{charge_problem}</p>" + _SWITCH_FORM)
+            old_sub_id = ctx["sub"]["id"]
+            _stamp_switch_used(con, email)
+            try:
+                _stripe_post(
+                    f"subscriptions/{old_sub_id}",
+                    {"metadata[sbyb_lifetime_switch]": "1",
+                     "metadata[sbyb_switch_pi]": str(pi.get("id"))})
+            except Exception as e:
+                print(f"[switch] lifetime stamp failed for "
+                      f"{email}: {e}", flush=True)
+            cancel_ok = False
+            for _attempt in range(2):
+                try:
+                    _stripe_post(
+                        f"subscriptions/{old_sub_id}/cancel", {})
+                    cancel_ok = True
+                    break
+                except Exception as e:
+                    print(f"[switch] lifetime cancel failed for "
+                          f"{email} (attempt {_attempt}): {e}",
+                          flush=True)
+            note = (f"Switched to Lifetime via switch offer "
+                    f"{offer['code']} - one-time charge "
+                    f"{lq['charge_cents']}c, PI {pi.get('id')}, "
+                    f"from {ctx['cur_key']}"
+                    + ("" if cancel_ok else
+                       " - WARNING: recurring cancel FAILED, "
+                       "cancel sub " + old_sub_id + " by hand"))
+            con.execute(
+                """UPDATE site_subs SET plan='Lifetime',
+                   status='lifetime', stripe_subscription_id=NULL,
+                   current_period_end=NULL,
+                   cancel_at_period_end=0, ref_note=?,
+                   updated_ts=? WHERE email=?""",
+                (note, time.time(), email))
+            con.commit()
+            print(f"[switch] switched {email} {ctx['cur_key']} -> "
+                  f"lifetime ({offer['percent']}% off) pi="
+                  f"{pi.get('id')} charged={lq['charge_cents']} "
+                  f"cancel_ok={cancel_ok}", flush=True)
+            body = (
+                '<div class="big">You are Lifetime now.</div>'
+                f"<p>One payment of "
+                f"<b>{_fmt_cents(lq['charge_cents'])}</b> is done "
+                f"(Lifetime {_fmt_cents(lq['price_cents'])} - "
+                f"{offer['percent']}% off "
+                f"{_fmt_cents(lq['percent_off_cents'])} - unused "
+                f"time credit {_fmt_cents(lq['credit_cents'])}). "
+                f"Your {ctx['cur_key'].capitalize()} subscription "
+                "is cancelled - no renewals, no more charges, "
+                "ever.</p>"
+                "<p>Your access does not change: same Telegram, "
+                "same indicators, same everything - now for "
+                "life.</p>"
+                f'<div class="small">Questions? Email '
+                f"{SUPPORT_EMAIL}</div>")
+            return _switch_page(body)
         sub = ctx["sub"]
         trialing = sub.get("status") == "trialing"
         trial_end = sub.get("trial_end")
@@ -5617,6 +5821,18 @@ def _self_heal_subs():
                         or "Membership")
                 period_end = sub.get("current_period_end") or (
                     items[0].get("current_period_end") if items else None)
+                # A /switch Lifetime conversion stamps the old
+                # subscription sbyb_lifetime_switch before it is
+                # cancelled: the member's record is a Lifetime row
+                # (no subscription), never the dead sub's shape.
+                row_status = sub.get("status")
+                row_sub_id = sub.get("id")
+                if (sub.get("metadata") or {}).get(
+                        "sbyb_lifetime_switch"):
+                    plan = "Lifetime"
+                    row_status = "lifetime"
+                    row_sub_id = None
+                    period_end = None
                 meta_welcomed = None
                 raw_meta = (sub.get("metadata") or {}).get(
                     "welcome_sent_ts")
@@ -5687,8 +5903,11 @@ def _self_heal_subs():
                            ref_applied_ts, ref_note)
                        VALUES(?,?,?,?,?,?,?,?,?,?,?,?,?,?,?,?,?,?,?,?,?,?)
                        ON CONFLICT(email) DO UPDATE SET
-                         plan=excluded.plan,
-                         status=CASE WHEN site_subs.status='refunded'
+                         plan=CASE WHEN site_subs.status='lifetime'
+                                   THEN site_subs.plan
+                                   ELSE excluded.plan END,
+                         status=CASE WHEN site_subs.status IN
+                                          ('refunded', 'lifetime')
                                      THEN site_subs.status
                                      ELSE excluded.status END,
                          stripe_customer_id=excluded.stripe_customer_id,
@@ -5738,8 +5957,8 @@ def _self_heal_subs():
                              site_subs.ref_note,
                              excluded.ref_note),
                          updated_ts=excluded.updated_ts""",
-                    (email, plan, sub.get("status"), customer.get("id"),
-                     sub.get("id"), None, None, period_end, sub_created,
+                    (email, plan, row_status, customer.get("id"),
+                     row_sub_id, None, None, period_end, sub_created,
                      now, tv_restore, meta_welcomed,
                      sub.get("canceled_at"),
                      1 if sub.get("cancel_at_period_end") else 0,
