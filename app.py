@@ -1099,6 +1099,9 @@ def _subs_db():
     if "save_used_ts" not in idf_cols:
         con.execute(
             "ALTER TABLE identity_flags ADD COLUMN save_used_ts REAL")
+    if "switch_used_ts" not in idf_cols:
+        con.execute(
+            "ALTER TABLE identity_flags ADD COLUMN switch_used_ts REAL")
     # Cancel-save flow (Nov 14 2026): the Q1 reason rides the
     # subscription row so the daily digest can print it; the full
     # answers live in cancel_feedback and are pulled to the VM by
@@ -1764,6 +1767,7 @@ def access_page(session_id: str = ""):
             f'<div class="small">Questions? Email {SUPPORT_EMAIL}</div>'
             f'<div class="small">Plan: {row[1]} - {row[0]}</div>'
             f"{_MANAGE_LINE}"
+            f"{_SWITCH_LINE}"
             f"{_referral_block(row[0])}"
             f"{_GUIDE_LINE}")
     elif row:
@@ -1788,11 +1792,12 @@ def access_page(session_id: str = ""):
                 f"{_JUNK_NOTE}"
                 f"{personal}{_access_steps(tv_note)}{portal}"
                 f"{_MANAGE_LINE}"
+                f"{_SWITCH_LINE}"
                 f"{_referral_block(row[0])}")
     else:
         body = ('<div class="big">Almost there.</div>'
                 f"{_JUNK_NOTE}"
-                f"{_access_steps()}{_MANAGE_LINE}")
+                f"{_access_steps()}{_MANAGE_LINE}{_SWITCH_LINE}")
     return ACCESS_PAGE.replace("__BODY__", body)
 
 
@@ -4229,6 +4234,510 @@ def stripe_cancel_sub(payload: dict, key: str = ""):
             "ended_at": sub.get("ended_at")}
 
 
+# ---------- switch offer (Justin's spec, Dec 3 2026) ----------
+# A current subscriber switches to a LONGER term with a special
+# code Justin offers only to subscribers (posted in Telegram, never
+# on the site). The subscription changes IN PLACE: the price on the
+# existing subscription is swapped with create_prorations, so
+# unused days on the current plan credit the first invoice of the
+# new term and there is one subscription throughout.
+#
+# The offer itself is a bare Stripe coupon tagged sbyb=switch-offer
+# whose metadata carries the code word, the window end and an armed
+# flag. Stripe is the store, so Justin arms/disarms with the keyed
+# endpoints below - no redeploy, and a redeploy cannot lose an
+# armed offer. There is NO promotion code for a switch offer: the
+# coupon is applied by the app directly to the subscription, so
+# the discount can never be typed at a Payment Link checkout, and
+# the /switch page only honours it for a live subscriber whose
+# identity has not already used a switch offer (sbyb_switch_used_ts,
+# the same identity machinery as the cancel-save one-time lock).
+SWITCH_OFFER_TAG = "switch-offer"
+SWITCH_PLAN_ORDER = {"monthly": 1, "quarterly": 2, "yearly": 3}
+SWITCH_PLAN_CENTS = {"monthly": 2000, "quarterly": 4500,
+                     "yearly": 15000}
+SWITCH_PLAN_BLURB = {"monthly": "$20.00/month",
+                     "quarterly": "$45.00 every 3 months",
+                     "yearly": "$150.00/year"}
+_SWITCH_OFFER_CACHE = {"data": None, "ts": 0.0}
+_SWITCH_INPUT = ('style="padding:12px 16px;border-radius:8px;'
+                 'border:1px solid #3a4542;background:#111;'
+                 'color:#fff;width:320px;max-width:84vw"')
+
+
+def _switch_offer(force=False):
+    """The live switch offer from Stripe, or None. Cached 60s."""
+    now = time.time()
+    if (not force and _SWITCH_OFFER_CACHE["data"] is not None
+            and now - _SWITCH_OFFER_CACHE["ts"] < 60):
+        return _SWITCH_OFFER_CACHE["data"] or None
+    offer = None
+    try:
+        coupons = _stripe_get("coupons?limit=100").get("data") or []
+        for c in coupons:
+            meta = c.get("metadata") or {}
+            if (meta.get("sbyb") != SWITCH_OFFER_TAG
+                    or str(meta.get("armed")) != "1"
+                    or not c.get("valid")):
+                continue
+            try:
+                ends = float(meta.get("ends_at") or 0)
+            except (TypeError, ValueError):
+                ends = 0
+            if ends > now and meta.get("code"):
+                offer = {"code": str(meta["code"]).upper(),
+                         "percent": c.get("percent_off"),
+                         "ends_at": ends,
+                         "coupon_id": c.get("id")}
+                break
+    except Exception as e:
+        print(f"[switch] offer read failed: {e}", flush=True)
+    _SWITCH_OFFER_CACHE.update(
+        {"data": offer if offer is not None else False, "ts": now})
+    return offer
+
+
+def _switch_disarm_all():
+    """Mark every armed switch-offer coupon disarmed. Returns how
+    many were live. Best effort per coupon."""
+    n = 0
+    try:
+        coupons = _stripe_get("coupons?limit=100").get("data") or []
+    except Exception:
+        return 0
+    for c in coupons:
+        meta = c.get("metadata") or {}
+        if (meta.get("sbyb") == SWITCH_OFFER_TAG
+                and str(meta.get("armed")) == "1"):
+            try:
+                _stripe_post(f"coupons/{c['id']}",
+                             {"metadata[armed]": "0"})
+                n += 1
+            except Exception as e:
+                print(f"[switch] disarm failed for {c.get('id')}: "
+                      f"{e}", flush=True)
+    return n
+
+
+@app.post("/stripe/switch-offer")
+def switch_offer_arm(payload: dict, key: str = ""):
+    """Keyed: arm a switch offer {code, percent, ends_at}. One
+    live at a time - arming disarms any previous offer first."""
+    if not _key_ok(key):
+        return JSONResponse({"detail": "not found"}, status_code=404)
+    if not STRIPE_SECRET_KEY:
+        return JSONResponse({"detail": "stripe key not configured"},
+                            status_code=500)
+    code = (payload.get("code") or "").strip().upper()
+    try:
+        percent = int(payload.get("percent"))
+        ends_at = float(payload.get("ends_at"))
+    except (TypeError, ValueError):
+        percent, ends_at = 0, 0
+    if not code or len(code) > 24 or not code.replace("-", "").replace("_", "").isalnum():
+        return {"ok": False,
+                "reason": "code must be 1-24 letters, numbers, - or _"}
+    if not (1 <= percent <= 90):
+        return {"ok": False, "reason": "percent must be 1 to 90"}
+    if ends_at <= time.time():
+        return {"ok": False, "reason": "ends_at must be in the future"}
+    try:
+        products = []
+        for p in PROMO_PLANS.values():
+            prod = _stripe_get(f"prices/{p['price_id']}").get("product")
+            if prod and prod not in products:
+                products.append(prod)
+        _switch_disarm_all()
+        fields = {"percent_off": str(percent), "duration": "once",
+                  "name": f"Switch offer - {percent}% off ({code})",
+                  "metadata[sbyb]": SWITCH_OFFER_TAG,
+                  "metadata[code]": code,
+                  "metadata[ends_at]": str(int(ends_at)),
+                  "metadata[armed]": "1"}
+        for i, prod in enumerate(products):
+            fields[f"applies_to[products][{i}"] = prod
+        coupon = _stripe_post("coupons", fields)
+    except Exception as e:
+        return {"ok": False, "reason": f"arm failed: {e}"}
+    _SWITCH_OFFER_CACHE.update({"data": None, "ts": 0.0})
+    print(f"[switch] offer armed: code={code} percent={percent} "
+          f"ends_at={int(ends_at)} coupon={coupon.get('id')}",
+          flush=True)
+    return {"ok": True, "code": code, "percent": percent,
+            "ends_at": int(ends_at), "coupon_id": coupon.get("id")}
+
+
+@app.post("/stripe/switch-offer-off")
+def switch_offer_off(key: str = ""):
+    """Keyed: disarm the live switch offer, if any."""
+    if not _key_ok(key):
+        return JSONResponse({"detail": "not found"}, status_code=404)
+    if not STRIPE_SECRET_KEY:
+        return JSONResponse({"detail": "stripe key not configured"},
+                            status_code=500)
+    n = _switch_disarm_all()
+    _SWITCH_OFFER_CACHE.update({"data": None, "ts": 0.0})
+    print(f"[switch] offer disarmed ({n} live)", flush=True)
+    return {"ok": True, "disarmed": n > 0}
+
+
+def _identity_switch_used(con, email, tv=None, card=None):
+    for kind, key in _identity_keys(email=email, tv=tv, card=card):
+        row = con.execute(
+            "SELECT switch_used_ts FROM identity_flags "
+            "WHERE kind=? AND key=?", (kind, key)).fetchone()
+        if row and row[0]:
+            return True
+    return False
+
+
+def _stamp_switch_used(con, email):
+    """Mark an identity switch-used on every known key, locally
+    and on Stripe - the one-time lock for switch offers."""
+    customer_id, sub_id, tv = _sub_ids(con, email)
+    card = _stripe_card_fingerprint(customer_id)
+    keys = _identity_keys(email=email, tv=tv, card=card)
+    ts = time.time()
+    for kind, key in keys:
+        _flag_stamp(con, kind, key, "switch", ts, sub_id)
+    _stripe_stamp_identity(sub_id=sub_id, customer_id=customer_id,
+                           switch_ts=ts, tv=tv, card=card)
+    print(f"[switch] switch stamped for {email}: "
+          f"keys={[k for k, _ in keys]} sub={sub_id}", flush=True)
+
+
+def _switch_quote_fields(inv, target_price):
+    """Report fields from an (upcoming) invoice object: proration
+    credit (the negative proration lines = unused time on the old
+    plan), discount total, amount due, new term end."""
+    credit = 0
+    new_end = None
+    for line in (inv.get("lines") or {}).get("data") or []:
+        amt = line.get("amount") or 0
+        if line.get("proration") and amt < 0:
+            credit += -amt
+        price_id = ((line.get("price") or {}).get("id")
+                    or line.get("price_id") or "")
+        end = (line.get("period") or {}).get("end")
+        if end and (price_id == target_price
+                    or not line.get("proration")):
+            new_end = max(new_end or 0, end)
+    discount = sum(d.get("amount") or 0
+                   for d in inv.get("total_discount_amounts") or [])
+    amount = inv.get("amount_due")
+    if inv.get("status") == "paid":
+        amount = inv.get("total")
+    return {"proration_credit_cents": credit,
+            "discount_cents": discount,
+            "amount_due_cents": amount,
+            "new_period_end": new_end}
+
+
+def _switch_check(con, email, code, to_plan):
+    """Every gate for a switch, in order. Returns (problem, ctx) -
+    problem is the plain member-facing reason, or None with ctx
+    holding the row, offer, live subscription and item."""
+    offer = _switch_offer()
+    if not offer:
+        return ("No switch offer is running right now. Switch "
+                "offers are announced in the Telegram channel when "
+                "they open.", None)
+    if not code or code.strip().upper() != offer["code"]:
+        return ("That code does not match the current switch "
+                "offer. Check the code from the Telegram post and "
+                "try again.", None)
+    if to_plan not in SWITCH_PLAN_ORDER:
+        return ("Pick a longer plan to switch to.", None)
+    d = _save_row(con, email)
+    if not d:
+        return ("No subscription found for that email. Make sure "
+                "it is the email you subscribed with.", None)
+    if d["plan"] == "Lifetime" or d["status"] == "lifetime":
+        return ("Lifetime is a one-time payment - there is no "
+                "longer term to switch to.", None)
+    if d["plan"] == IO_PLAN:
+        return ("Indicators Only cannot be switched with this "
+                "offer.", None)
+    if not d["stripe_subscription_id"]:
+        return ("No live subscription on file for that email.", None)
+    if d["status"] not in ("active", "trialing"):
+        return (f"Your subscription is {d['status']} right now, so "
+                "it cannot switch. Email "
+                f"{SUPPORT_EMAIL} and I will sort it out.", None)
+    try:
+        sub = _stripe_get(f"subscriptions/{d['stripe_subscription_id']}")
+    except Exception:
+        return ("I could not read your subscription just now - "
+                "try again in a minute.", None)
+    if sub.get("status") not in ("active", "trialing"):
+        return ("Your subscription is not active right now, so it "
+                "cannot switch.", None)
+    items = (sub.get("items") or {}).get("data") or []
+    if not items:
+        return ("Your subscription has nothing to switch.", None)
+    cur_price = ((items[0].get("price") or {}).get("id")) or ""
+    cur_key = next((k for k, p in PROMO_PLANS.items()
+                    if p["price_id"] == cur_price), None) or (
+                        (d["plan"] or "").strip().lower())
+    if SWITCH_PLAN_ORDER.get(to_plan, 0) <= SWITCH_PLAN_ORDER.get(
+            cur_key, 0):
+        if cur_key == "yearly":
+            return ("You are already on Yearly - the longest "
+                    "plan there is.", None)
+        return (f"You are on {cur_key.capitalize()} already - "
+                "pick a longer plan.", None)
+    card = _stripe_card_fingerprint(d["stripe_customer_id"])
+    if _identity_switch_used(con, email, tv=d["tv_username"],
+                             card=card):
+        return ("This switch offer has already been used on your "
+                "subscription - it is one per member.", None)
+    return (None, {"row": d, "offer": offer, "sub": sub,
+                   "item": items[0], "cur_key": cur_key})
+
+
+def _switch_preview(ctx, to_plan, proration_date):
+    """Stripe's upcoming-invoice preview for the proposed swap."""
+    offer, sub, item = ctx["offer"], ctx["sub"], ctx["item"]
+    target = PROMO_PLANS[to_plan]
+    q = {"subscription": sub["id"],
+         "subscription_items[0][id]": item["id"],
+         "subscription_items[0][price]": target["price_id"],
+         "subscription_proration_date": str(proration_date),
+         "subscription_proration_behavior": "create_prorations",
+         "coupon": offer["coupon_id"]}
+    if sub.get("status") == "trialing" and sub.get("trial_end"):
+        q["subscription_trial_end"] = str(int(sub["trial_end"]))
+    return _stripe_get(
+        "invoices/upcoming?" + urllib.parse.urlencode(q))
+
+
+def _fmt_cents(c):
+    if c is None:
+        return "-"
+    return f"${c / 100:,.2f}"
+
+
+_SWITCH_FORM = """<p>Switch to a longer plan with a switch code
+from the Telegram offer. Enter the email you subscribed with, the
+switch code, and the plan you want.</p>
+<form method="post" action="/switch/quote">
+<p><input name="email" type="email" required placeholder="Email you subscribed with"
+__STYLE__></p>
+<p><input name="code" type="text" required placeholder="Switch code"
+__STYLE__></p>
+<p><select name="to_plan" __STYLE__>
+<option value="quarterly">Quarterly - $45.00 every 3 months</option>
+<option value="yearly">Yearly - $150.00/year</option>
+</select></p>
+<p><button class="btn" type="submit" style="border:0;cursor:pointer">SEE MY SWITCH PRICE</button></p>
+</form>""".replace("__STYLE__", _SWITCH_INPUT)
+
+
+def _switch_page(body):
+    return HTMLResponse(ACCESS_PAGE.replace("__BODY__", body))
+
+
+@app.get("/switch", response_class=HTMLResponse)
+def switch_page():
+    return _switch_page(
+        '<div class="big">Switch to a longer plan.</div>'
+        + _SWITCH_FORM)
+
+
+@app.post("/switch/quote")
+async def switch_quote(request: Request):
+    from urllib.parse import parse_qs
+    form = parse_qs((await request.body()).decode("utf-8", "replace"))
+    email = (form.get("email", [""])[0] or "").strip().lower()[:254]
+    code = (form.get("code", [""])[0] or "").strip()
+    to_plan = (form.get("to_plan", [""])[0] or "").strip().lower()
+    con = _subs_db()
+    try:
+        problem, ctx = _switch_check(con, email, code, to_plan)
+        if problem:
+            return _switch_page(
+                f'<div class="big">Not this time.</div><p>{problem}'
+                "</p>" + _SWITCH_FORM)
+        offer = ctx["offer"]
+        try:
+            preview = _switch_preview(ctx, to_plan, int(time.time()))
+        except Exception:
+            return _switch_page(
+                '<div class="big">One moment.</div><p>I could not '
+                "price that switch just now - try again in a "
+                "minute.</p>" + _SWITCH_FORM)
+        qf = _switch_quote_fields(preview, PROMO_PLANS[to_plan]
+                                  ["price_id"])
+        token = signer.dumps(
+            {"e": email, "t": to_plan, "c": offer["coupon_id"],
+             "exp": time.time() + 900})
+        trialing = ctx["sub"].get("status") == "trialing"
+        charge_when = (
+            "when your free trial ends on "
+            + (_fmt_day(ctx["sub"].get("trial_end")) or "trial end")
+            if trialing else "today")
+        body = (
+            '<div class="big">Your switch price.</div>'
+            f"<p>From {ctx['cur_key'].capitalize()} "
+            f"({SWITCH_PLAN_BLURB[ctx['cur_key']]}) to "
+            f"{to_plan.capitalize()} "
+            f"({SWITCH_PLAN_BLURB[to_plan]}).</p>"
+            f"<p>New plan price: "
+            f"{_fmt_cents(SWITCH_PLAN_CENTS[to_plan])}<br>"
+            f"Credit for your unused time: "
+            f"-{_fmt_cents(qf['proration_credit_cents'])}<br>"
+            f"{offer['percent']}% off: "
+            f"-{_fmt_cents(qf['discount_cents'])}</p>"
+            f'<p><b>First charge: '
+            f"{_fmt_cents(qf['amount_due_cents'])}</b>, charged "
+            f"{charge_when}. Your new term runs to "
+            f"{_fmt_day(qf['new_period_end'])}.</p>"
+            "<p>Nothing changes until you confirm. Your "
+            "subscription stays the same one - no new checkout, "
+            "no double billing.</p>"
+            '<form method="post" action="/switch/confirm">'
+            f'<input type="hidden" name="token" value="{token}">'
+            '<p><button class="btn" type="submit" '
+            'style="border:0;cursor:pointer">CONFIRM SWITCH'
+            "</button></p></form>"
+            f'<div class="small">Questions? Email {SUPPORT_EMAIL}'
+            "</div>")
+        return _switch_page(body)
+    finally:
+        con.close()
+
+
+@app.post("/switch/confirm")
+async def switch_confirm(request: Request):
+    from urllib.parse import parse_qs
+    from itsdangerous import BadSignature
+    form = parse_qs((await request.body()).decode("utf-8", "replace"))
+    token = (form.get("token", [""])[0] or "")
+    try:
+        data = signer.loads(token)
+    except BadSignature:
+        data = None
+    if (not data or not data.get("e")
+            or float(data.get("exp") or 0) < time.time()):
+        return _switch_page(
+            '<div class="big">That quote expired.</div><p>Quotes '
+            "last 15 minutes. Start again and I will price it "
+            "fresh.</p>" + _SWITCH_FORM)
+    email, to_plan = data["e"], data["t"]
+    con = _subs_db()
+    try:
+        offer = _switch_offer()
+        if not offer or offer["coupon_id"] != data.get("c"):
+            return _switch_page(
+                '<div class="big">That offer has ended.</div>'
+                "<p>The switch offer behind that quote is no "
+                "longer live, so nothing was changed.</p>")
+        problem, ctx = _switch_check(con, email, offer["code"],
+                                     to_plan)
+        if problem:
+            return _switch_page(
+                f'<div class="big">Not this time.</div><p>{problem}'
+                "</p>" + _SWITCH_FORM)
+        sub = ctx["sub"]
+        trialing = sub.get("status") == "trialing"
+        trial_end = sub.get("trial_end")
+        if trialing and not trial_end:
+            return _switch_page(
+                '<div class="big">Not this time.</div><p>Your '
+                "trial is live but Stripe shows no trial end to "
+                "preserve, so I will not switch you mid-trial. "
+                "Switch once your first payment lands.</p>")
+        target = PROMO_PLANS[to_plan]
+        proration_date = int(time.time())
+        fields = {"items[0][id]": ctx["item"]["id"],
+                  "items[0][price]": target["price_id"],
+                  "proration_behavior": "create_prorations",
+                  "proration_date": str(proration_date),
+                  "discounts[0][coupon]": offer["coupon_id"]}
+        if sub.get("cancel_at_period_end"):
+            fields["cancel_at_period_end"] = "false"
+        if trialing:
+            # Keep the trial exactly as it is; if Stripe refuses
+            # that, the update fails and nothing changes.
+            fields["trial_end"] = str(int(trial_end))
+        try:
+            updated = _stripe_post(f"subscriptions/{sub['id']}",
+                                   fields)
+        except Exception as e:
+            print(f"[switch] swap refused for {email}: {e}",
+                  flush=True)
+            return _switch_page(
+                '<div class="big">Stripe said no.</div><p>That '
+                "switch could not be made - nothing was changed "
+                f"and nothing was charged. Email {SUPPORT_EMAIL} "
+                "and I will sort it out.</p>")
+        u_items = (updated.get("items") or {}).get("data") or []
+        new_end = updated.get("current_period_end") or (
+            u_items[0].get("current_period_end") if u_items else None)
+        actual = None
+        try:
+            invs = _stripe_get(
+                f"invoices?subscription={sub['id']}&limit=1"
+            ).get("data") or []
+            if invs and (invs[0].get("created") or 0) >= (
+                    proration_date - 300):
+                actual = _switch_quote_fields(invs[0],
+                                              target["price_id"])
+        except Exception:
+            actual = None
+        if actual is None:
+            try:
+                post = _stripe_get(
+                    "invoices/upcoming?subscription=" + sub["id"])
+                actual = _switch_quote_fields(post,
+                                              target["price_id"])
+            except Exception:
+                actual = {"amount_due_cents": None,
+                          "proration_credit_cents": None,
+                          "discount_cents": None}
+        _stamp_switch_used(con, email)
+        con.execute(
+            """UPDATE site_subs SET plan=?, current_period_end=?,
+               cancel_at_period_end=0, updated_ts=?
+               WHERE email=?""",
+            (to_plan.capitalize(), new_end, time.time(), email))
+        con.commit()
+        print(f"[switch] switched {email} {ctx['cur_key']} -> "
+              f"{to_plan} ({offer['percent']}% off) sub={sub['id']} "
+              f"due={actual.get('amount_due_cents')} end={new_end}",
+              flush=True)
+        trial_note = ""
+        if trialing:
+            kept = (updated.get("status") == "trialing"
+                    and int(updated.get("trial_end") or 0)
+                    == int(trial_end))
+            trial_note = (
+                f"<p>Your free trial is untouched - it still ends "
+                f"{_fmt_day(trial_end)}, and the first charge "
+                "lands then.</p>" if kept else
+                "<p>Heads up: Stripe ended your trial with the "
+                "switch, so the first charge below has landed "
+                f"now. Anything off, email {SUPPORT_EMAIL}.</p>")
+        body = (
+            '<div class="big">You are switched.</div>'
+            f"<p>You are on {to_plan.capitalize()} now "
+            f"({SWITCH_PLAN_BLURB[to_plan]}). First charge: "
+            f"<b>{_fmt_cents(actual.get('amount_due_cents'))}</b> "
+            f"(credit -"
+            f"{_fmt_cents(actual.get('proration_credit_cents'))}, "
+            f"{offer['percent']}% off -"
+            f"{_fmt_cents(actual.get('discount_cents'))}). Your "
+            f"new term runs to {_fmt_day(new_end)}.</p>"
+            f"{trial_note}"
+            "<p>Same subscription, same access - nothing else "
+            "changes.</p>"
+            f'<div class="small">Questions? Email {SUPPORT_EMAIL}'
+            "</div>")
+        return _switch_page(body)
+    finally:
+        con.close()
+
+
 @app.post("/email/test-welcome")
 def email_test_welcome(payload: dict, key: str = ""):
     """Keyed: one-off [TEST] welcome for one subscriber on file -
@@ -4517,7 +5026,7 @@ def _flag_stamp(con, kind, key, which, ts, source):
     subscription earned it (repeat checks ignore a subscription's
     own stamp)."""
     col = {"trial": "trial_used_ts", "refund": "refund_used_ts",
-           "save": "save_used_ts"}[which]
+           "save": "save_used_ts", "switch": "switch_used_ts"}[which]
     con.execute(
         f"""INSERT INTO identity_flags(kind, key, {col}, source,
                updated_ts)
@@ -4583,7 +5092,7 @@ def _stripe_card_display(customer_id):
 
 def _stripe_stamp_identity(sub_id=None, customer_id=None,
                            trial_ts=None, refund_ts=None, tv=None,
-                           card=None, save_ts=None):
+                           card=None, save_ts=None, switch_ts=None):
     """Persist identity markers on Stripe so a database wipe cannot
     erase them. Subscription metadata first (proven write path);
     customer metadata is attempted as well and quietly skipped if
@@ -4596,6 +5105,8 @@ def _stripe_stamp_identity(sub_id=None, customer_id=None,
         fields["metadata[sbyb_refund_used_ts]"] = str(int(refund_ts))
     if save_ts:
         fields["metadata[sbyb_save_used_ts]"] = str(int(save_ts))
+    if switch_ts:
+        fields["metadata[sbyb_switch_used_ts]"] = str(int(switch_ts))
     tvn = _norm_tv(tv)
     if tvn:
         fields["metadata[sbyb_tv]"] = tvn
@@ -5198,7 +5709,8 @@ def _self_heal_subs():
                 for field, which in (
                         ("sbyb_trial_used_ts", "trial"),
                         ("sbyb_refund_used_ts", "refund"),
-                        ("sbyb_save_used_ts", "save")):
+                        ("sbyb_save_used_ts", "save"),
+                        ("sbyb_switch_used_ts", "switch")):
                     raw = meta.get(field)
                     if raw:
                         try:
@@ -5319,6 +5831,8 @@ SAVE_REASONS = ("Too expensive", "Not using it enough",
 _SAVE_COUPON_CACHE = {"id": None, "ts": 0.0}
 _MANAGE_LINE = ('<div class="small"><a href="/manage">'
                 "Manage or cancel my subscription</a></div>")
+_SWITCH_LINE = ('<div class="small"><a href="/switch">'
+                "Switch to a longer plan</a></div>")
 
 
 def _save_event(con, email, event, reason=None, sub_id=None):
