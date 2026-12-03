@@ -4346,16 +4346,24 @@ def stripe_switch_plan(payload: dict, key: str = ""):
     coupon_code = None
     if percent:
         coupon_code = PROMO_CODES[percent]
-        promo = _promo_find_code(coupon_code)
-        if not promo:
+        # Resolve the coupon by its sbyb=promo<pct> metadata tag off
+        # the coupons list - the same lookup /promo/setup uses. (The
+        # promotion-code object's coupon field does not come back in
+        # a usable shape on this Stripe API version; found on the
+        # first live dry-run, Dec 3 2026.)
+        try:
+            coupons = _stripe_get("coupons?limit=100").get("data") or []
+        except Exception as e:
+            return {"ok": False, "reason": f"coupon lookup failed: {e}"}
+        coupon = next(
+            (c for c in coupons
+             if (c.get("metadata") or {}).get("sbyb") == f"promo{percent}"
+             and c.get("valid")), None)
+        if not coupon:
             return _switch_refuse(
-                f"promo code {coupon_code} missing - run /promo/setup "
-                "first")
-        c = promo.get("coupon")
-        coupon_id = c.get("id") if isinstance(c, dict) else c
-        if not coupon_id:
-            return _switch_refuse(
-                f"promo code {coupon_code} has no coupon attached")
+                f"promo coupon for {percent}% missing - run "
+                "/promo/setup first")
+        coupon_id = coupon.get("id")
     trialing = status == "trialing"
     trial_end = sub.get("trial_end") if trialing else None
     proration_date = int(time.time())
