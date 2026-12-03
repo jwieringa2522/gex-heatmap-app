@@ -4285,8 +4285,11 @@ def _switch_offer(force=False):
             except (TypeError, ValueError):
                 ends = 0
             if ends > now and meta.get("code"):
+                pct = c.get("percent_off")
+                if isinstance(pct, float) and pct.is_integer():
+                    pct = int(pct)
                 offer = {"code": str(meta["code"]).upper(),
-                         "percent": c.get("percent_off"),
+                         "percent": pct,
                          "ends_at": ends,
                          "coupon_id": c.get("id")}
                 break
