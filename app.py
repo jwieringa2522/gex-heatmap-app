@@ -4575,8 +4575,27 @@ async def switch_quote(request: Request):
                 + _SWITCH_FORM)
         qf = _switch_quote_fields(preview, PROMO_PLANS[to_plan]
                                   ["price_id"])
+        _plines = []
+        for _ln in (preview.get("lines") or {}).get("data") or []:
+            _sid = ((_ln.get("parent") or {})
+                    .get("subscription_item_details") or {})
+            _plines.append({
+                "amount": _ln.get("amount"),
+                "desc": _ln.get("description"),
+                "proration": _sid.get("proration"),
+                "price": (((_ln.get("pricing") or {})
+                           .get("price_details") or {})
+                          .get("price")),
+                "period": _ln.get("period"),
+                "discount_amounts": _ln.get("discount_amounts")})
         _dbg = ("<!-- preview dump: "
-                + json.dumps(preview)[:3500].replace("--", "-")
+                + json.dumps({
+                    "amount_due": preview.get("amount_due"),
+                    "total": preview.get("total"),
+                    "subtotal": preview.get("subtotal"),
+                    "total_discount_amounts":
+                        preview.get("total_discount_amounts"),
+                    "lines": _plines}).replace("--", "-")
                 + " -->")
         token = signer.dumps(
             {"e": email, "t": to_plan, "c": offer["coupon_id"],
