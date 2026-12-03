@@ -4575,6 +4575,9 @@ async def switch_quote(request: Request):
                 + _SWITCH_FORM)
         qf = _switch_quote_fields(preview, PROMO_PLANS[to_plan]
                                   ["price_id"])
+        _dbg = ("<!-- preview dump: "
+                + json.dumps(preview)[:3500].replace("--", "-")
+                + " -->")
         token = signer.dumps(
             {"e": email, "t": to_plan, "c": offer["coupon_id"],
              "exp": time.time() + 900})
@@ -4602,6 +4605,7 @@ async def switch_quote(request: Request):
             "<p>Nothing changes until you confirm. Your "
             "subscription stays the same one - no new checkout, "
             "no double billing.</p>"
+            f"{_dbg}"
             '<form method="post" action="/switch/confirm">'
             f'<input type="hidden" name="token" value="{token}">'
             '<p><button class="btn" type="submit" '
