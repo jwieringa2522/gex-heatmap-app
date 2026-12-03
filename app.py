@@ -4229,6 +4229,236 @@ def stripe_cancel_sub(payload: dict, key: str = ""):
             "ended_at": sub.get("ended_at")}
 
 
+# ---------- plan switch (Monthly -> Quarterly / Yearly, Dec 3 2026) --
+# A Payment Link checkout would create a SECOND subscription (double
+# billing, no credit for time already paid). This endpoint swaps the
+# price on the member's EXISTING subscription instead: Stripe
+# prorates, so unused time on the current plan credits the first
+# invoice of the new term, and the new term anchors on the switch
+# date (the interval change resets the billing cycle). The promo
+# percent resolves to the same duration=once coupons the promo
+# machine uses, so the discount lands on the first new-term invoice
+# only. dry_run=true returns the upcoming-invoice preview quote and
+# changes nothing.
+SWITCH_TARGETS = ("quarterly", "yearly")
+
+
+def _switch_refuse(reason):
+    return {"ok": False, "reason": reason}
+
+
+def _switch_quote_fields(inv, target_price):
+    """Pull the report fields out of an (upcoming) invoice object:
+    proration credit = the negative proration lines (unused time on
+    the old plan), discount total, amount due, and the new term end
+    (the latest period end among the new price's lines)."""
+    credit = 0
+    new_end = None
+    for line in (inv.get("lines") or {}).get("data") or []:
+        amt = line.get("amount") or 0
+        if line.get("proration") and amt < 0:
+            credit += -amt
+        price_id = ((line.get("price") or {}).get("id")
+                    or line.get("price_id") or "")
+        end = (line.get("period") or {}).get("end")
+        if end and (price_id == target_price or not line.get("proration")):
+            new_end = max(new_end or 0, end)
+    discount = sum(d.get("amount") or 0
+                   for d in inv.get("total_discount_amounts") or [])
+    # A real first invoice that already charged reads amount_due 0
+    # with the charge in total; a preview's amount_due is the
+    # figure. Report what the member actually pays either way.
+    amount = inv.get("amount_due")
+    if inv.get("status") == "paid":
+        amount = inv.get("total")
+    return {"proration_credit_cents": credit,
+            "discount_cents": discount,
+            "amount_due_cents": amount,
+            "new_period_end": new_end}
+
+
+@app.post("/stripe/switch-plan")
+def stripe_switch_plan(payload: dict, key: str = ""):
+    """Keyed: switch a member's existing subscription to a longer
+    term (Quarterly or Yearly) with a promo percent off the first
+    new-term invoice. Body: {email, to_plan, percent, dry_run}.
+    Refusals come back as {ok: false, reason} - nothing is changed
+    on a refusal or on a dry run."""
+    if not _key_ok(key):
+        return JSONResponse({"detail": "not found"}, status_code=404)
+    email = (payload.get("email") or "").strip().lower()
+    to_plan = (payload.get("to_plan") or "").strip().lower()
+    dry_run = bool(payload.get("dry_run"))
+    try:
+        percent = int(payload.get("percent") or 0)
+    except (TypeError, ValueError):
+        percent = -1
+    if not email:
+        return _switch_refuse("email required")
+    if to_plan not in SWITCH_TARGETS:
+        return _switch_refuse("to_plan must be quarterly or yearly")
+    if percent < 0 or (percent and percent not in PROMO_CODES):
+        return _switch_refuse(
+            "percent must be 0 or one of "
+            + ", ".join(str(p) for p in sorted(PROMO_CODES)))
+    if not STRIPE_SECRET_KEY:
+        return JSONResponse({"detail": "stripe key not configured"},
+                            status_code=500)
+    con = _subs_db()
+    try:
+        row = con.execute(
+            "SELECT plan, stripe_subscription_id FROM site_subs "
+            "WHERE email=?", (email,)).fetchone()
+    finally:
+        con.close()
+    if not row:
+        return _switch_refuse("no subscription on file for that email")
+    row_plan, sub_id = row[0], row[1]
+    if row_plan == "Lifetime":
+        return _switch_refuse("Lifetime plan cannot be switched")
+    if row_plan == IO_PLAN:
+        return _switch_refuse(
+            "Indicators Only plan cannot be switched to a full plan "
+            "with this endpoint")
+    if not sub_id:
+        return _switch_refuse("no live subscription on file")
+    try:
+        sub = _stripe_get(f"subscriptions/{sub_id}")
+    except Exception as e:
+        return {"ok": False, "reason": f"stripe read failed: {e}"}
+    status = sub.get("status")
+    if status not in ("active", "trialing"):
+        return _switch_refuse(
+            f"subscription is {status or 'unknown'}, not active or "
+            "trialing - only a live subscription can switch")
+    items = (sub.get("items") or {}).get("data") or []
+    if not items:
+        return _switch_refuse("subscription has no items to switch")
+    item = items[0]
+    cur_price = ((item.get("price") or {}).get("id")) or ""
+    target = PROMO_PLANS[to_plan]
+    if cur_price == target["price_id"]:
+        return _switch_refuse(f"already on the {to_plan} plan")
+    from_plan = next(
+        (name for name, p in PROMO_PLANS.items()
+         if p["price_id"] == cur_price), row_plan or "Membership")
+    coupon_id = None
+    coupon_code = None
+    if percent:
+        coupon_code = PROMO_CODES[percent]
+        promo = _promo_find_code(coupon_code)
+        if not promo:
+            return _switch_refuse(
+                f"promo code {coupon_code} missing - run /promo/setup "
+                "first")
+        c = promo.get("coupon")
+        coupon_id = c.get("id") if isinstance(c, dict) else c
+        if not coupon_id:
+            return _switch_refuse(
+                f"promo code {coupon_code} has no coupon attached")
+    trialing = status == "trialing"
+    trial_end = sub.get("trial_end") if trialing else None
+    proration_date = int(time.time())
+    # Quote first (both modes): the upcoming-invoice preview for the
+    # exact proposed change. A real switch below is reported from
+    # the updated subscription and its first invoice, not from this.
+    q = {"subscription": sub_id,
+         "subscription_items[0][id]": item["id"],
+         "subscription_items[0][price]": target["price_id"],
+         "subscription_proration_date": str(proration_date),
+         "subscription_proration_behavior": "create_prorations"}
+    if coupon_id:
+        q["coupon"] = coupon_id
+    if trialing and trial_end:
+        q["subscription_trial_end"] = str(int(trial_end))
+    try:
+        preview = _stripe_get(
+            "invoices/upcoming?" + urllib.parse.urlencode(q))
+    except Exception as e:
+        return {"ok": False, "reason": f"quote failed: {e}"}
+    quote = _switch_quote_fields(preview, target["price_id"])
+    base = {"ok": True, "dry_run": dry_run, "email": email,
+            "subscription": sub_id, "from_plan": from_plan,
+            "to_plan": to_plan, "percent": percent,
+            "coupon": coupon_code,
+            "trial_end": trial_end if trialing else None}
+    if dry_run:
+        return {**base, **quote}
+    fields = {"items[0][id]": item["id"],
+              "items[0][price]": target["price_id"],
+              "proration_behavior": "create_prorations",
+              "proration_date": str(proration_date)}
+    if coupon_id:
+        fields["discounts[0][coupon]"] = coupon_id
+    if sub.get("cancel_at_period_end"):
+        fields["cancel_at_period_end"] = "false"
+    if trialing:
+        if not trial_end:
+            return _switch_refuse(
+                "subscription is trialing but Stripe shows no "
+                "trial_end to preserve - refusing rather than "
+                "risk ending the trial")
+        # Ask Stripe to keep the trial exactly as it is; if Stripe
+        # rejects that, the update fails and nothing changes.
+        fields["trial_end"] = str(int(trial_end))
+    try:
+        updated = _stripe_post(f"subscriptions/{sub_id}", fields)
+    except Exception as e:
+        return {"ok": False,
+                "reason": f"stripe refused the switch: {e}"}
+    u_items = (updated.get("items") or {}).get("data") or []
+    new_end = updated.get("current_period_end") or (
+        u_items[0].get("current_period_end") if u_items else None)
+    # Amounts from the first invoice the switch actually produced;
+    # fall back to a fresh upcoming preview when Stripe created
+    # none (amounts then land on the next regular invoice).
+    actual = None
+    try:
+        invs = _stripe_get(
+            f"invoices?subscription={sub_id}&limit=1").get("data") or []
+        if invs and (invs[0].get("created") or 0) >= proration_date - 300:
+            actual = _switch_quote_fields(invs[0], target["price_id"])
+    except Exception:
+        actual = None
+    if actual is None:
+        try:
+            post = _stripe_get(
+                "invoices/upcoming?subscription=" + sub_id)
+            actual = _switch_quote_fields(post, target["price_id"])
+        except Exception:
+            actual = quote
+    out = {**base, **actual, "new_period_end": new_end,
+           "status": updated.get("status"),
+           "cancel_at_period_end": bool(
+               updated.get("cancel_at_period_end"))}
+    if trialing:
+        out["trial_preserved"] = (
+            updated.get("status") == "trialing"
+            and int(updated.get("trial_end") or 0) == int(trial_end))
+    # Stamp the row now (same pattern as cancel-sub) so the subs
+    # feed tells the truth before the subscription.updated webhook
+    # and the boot heal refresh it from Stripe.
+    try:
+        con = _subs_db()
+        try:
+            con.execute(
+                """UPDATE site_subs SET plan=?, current_period_end=?,
+                   cancel_at_period_end=0, updated_ts=?
+                   WHERE email=?""",
+                (to_plan.capitalize(), new_end, time.time(), email))
+            con.commit()
+        finally:
+            con.close()
+    except Exception as e:
+        print(f"[stripe] switch stamp failed for {email}: {e}",
+              flush=True)
+    print(f"[stripe] plan switch: {email} {from_plan} -> {to_plan} "
+          f"({percent}% off, coupon {coupon_code}) sub={sub_id} "
+          f"due={out.get('amount_due_cents')} end={new_end}",
+          flush=True)
+    return out
+
+
 @app.post("/email/test-welcome")
 def email_test_welcome(payload: dict, key: str = ""):
     """Keyed: one-off [TEST] welcome for one subscriber on file -
