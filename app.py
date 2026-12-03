@@ -4561,11 +4561,14 @@ async def switch_quote(request: Request):
         offer = ctx["offer"]
         try:
             preview = _switch_preview(ctx, to_plan, int(time.time()))
-        except Exception:
+        except Exception as e:
+            print(f"[switch] preview failed for {email}: {e}",
+                  flush=True)
             return _switch_page(
                 '<div class="big">One moment.</div><p>I could not '
                 "price that switch just now - try again in a "
-                "minute.</p>" + _SWITCH_FORM)
+                f"minute.</p><!-- preview error: {e} -->"
+                + _SWITCH_FORM)
         qf = _switch_quote_fields(preview, PROMO_PLANS[to_plan]
                                   ["price_id"])
         token = signer.dumps(
