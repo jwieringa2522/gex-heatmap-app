@@ -4496,19 +4496,23 @@ def _switch_check(con, email, code, to_plan):
 
 
 def _switch_preview(ctx, to_plan, proration_date):
-    """Stripe's upcoming-invoice preview for the proposed swap."""
+    """Stripe's invoice preview for the proposed swap. This
+    account's API version has no GET /invoices/upcoming (404 on
+    the first live quote, Dec 3 2026) - previews are
+    POST /invoices/create_preview with subscription_details."""
     offer, sub, item = ctx["offer"], ctx["sub"], ctx["item"]
     target = PROMO_PLANS[to_plan]
-    q = {"subscription": sub["id"],
-         "subscription_items[0][id]": item["id"],
-         "subscription_items[0][price]": target["price_id"],
-         "subscription_proration_date": str(proration_date),
-         "subscription_proration_behavior": "create_prorations",
-         "coupon": offer["coupon_id"]}
+    f = {"subscription": sub["id"],
+         "subscription_details[items][0][id]": item["id"],
+         "subscription_details[items][0][price]": target["price_id"],
+         "subscription_details[proration_date]": str(proration_date),
+         "subscription_details[proration_behavior]":
+             "create_prorations",
+         "discounts[0][coupon]": offer["coupon_id"]}
     if sub.get("status") == "trialing" and sub.get("trial_end"):
-        q["subscription_trial_end"] = str(int(sub["trial_end"]))
-    return _stripe_get(
-        "invoices/upcoming?" + urllib.parse.urlencode(q))
+        f["subscription_details[trial_end]"] = str(
+            int(sub["trial_end"]))
+    return _stripe_post("invoices/create_preview", f)
 
 
 def _fmt_cents(c):
@@ -4690,8 +4694,9 @@ async def switch_confirm(request: Request):
             actual = None
         if actual is None:
             try:
-                post = _stripe_get(
-                    "invoices/upcoming?subscription=" + sub["id"])
+                post = _stripe_post(
+                    "invoices/create_preview",
+                    {"subscription": sub["id"]})
                 actual = _switch_quote_fields(post,
                                               target["price_id"])
             except Exception:
