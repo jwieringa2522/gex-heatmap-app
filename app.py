@@ -4406,31 +4406,66 @@ def _stamp_switch_used(con, email):
           f"keys={[k for k, _ in keys]} sub={sub_id}", flush=True)
 
 
-def _switch_quote_fields(inv, target_price):
-    """Report fields from an (upcoming) invoice object: proration
-    credit (the negative proration lines = unused time on the old
-    plan), discount total, amount due, new term end."""
+def _switch_line_proration(line):
+    """Basil-shape proration flag: parent.subscription_item_details
+    .proration (the old top-level line.proration is gone)."""
+    return bool((((line.get("parent") or {})
+                  .get("subscription_item_details") or {})
+                 .get("proration")))
+
+
+def _switch_quote_fields(inv, target_price, plain_inv=None):
+    """Report fields from a preview or the real first invoice.
+
+    An interval-changing switch preview mixes two invoices: the
+    proration lines (unused-time credit + the new plan's stub
+    period, charged at the switch) and the first full period of
+    the new plan (charged when the stub ends). So: first charge =
+    the proration lines summed; new term end = the stub's end;
+    the full-period line is the NEXT regular charge. The coupon
+    discount is baked into the stub line's amount on this API
+    version (total_discount_amounts stays empty), so the exact
+    discount is the stub difference against the same preview run
+    without the coupon (plain_inv)."""
     credit = 0
-    new_end = None
+    pror_net = 0
+    pror_pos = 0
+    stub_end = None
+    next_amount = 0
+    next_start = None
+    last_end = None
     for line in (inv.get("lines") or {}).get("data") or []:
         amt = line.get("amount") or 0
-        if line.get("proration") and amt < 0:
-            credit += -amt
-        price_id = ((line.get("price") or {}).get("id")
-                    or line.get("price_id") or "")
-        end = (line.get("period") or {}).get("end")
-        if end and (price_id == target_price
-                    or not line.get("proration")):
-            new_end = max(new_end or 0, end)
-    discount = sum(d.get("amount") or 0
-                   for d in inv.get("total_discount_amounts") or [])
-    amount = inv.get("amount_due")
-    if inv.get("status") == "paid":
-        amount = inv.get("total")
+        period = line.get("period") or {}
+        if _switch_line_proration(line):
+            pror_net += amt
+            if amt < 0:
+                credit += -amt
+            else:
+                pror_pos += amt
+            if period.get("end"):
+                stub_end = max(stub_end or 0, period["end"])
+        else:
+            next_amount += amt
+            if period.get("start"):
+                next_start = min(next_start or period["start"],
+                                 period["start"])
+            if period.get("end"):
+                last_end = max(last_end or 0, period["end"])
+    discount = None
+    if plain_inv is not None:
+        plain_pos = sum(
+            (l.get("amount") or 0)
+            for l in (plain_inv.get("lines") or {}).get("data") or []
+            if _switch_line_proration(l) and (l.get("amount") or 0) > 0)
+        discount = plain_pos - pror_pos
     return {"proration_credit_cents": credit,
             "discount_cents": discount,
-            "amount_due_cents": amount,
-            "new_period_end": new_end}
+            "first_charge_cents": max(pror_net, 0),
+            "credit_balance_cents": max(-pror_net, 0),
+            "next_amount_cents": next_amount or None,
+            "next_charge_ts": next_start,
+            "new_period_end": stub_end or last_end}
 
 
 def _switch_check(con, email, code, to_plan):
@@ -4495,7 +4530,7 @@ def _switch_check(con, email, code, to_plan):
                    "item": items[0], "cur_key": cur_key})
 
 
-def _switch_preview(ctx, to_plan, proration_date):
+def _switch_preview(ctx, to_plan, proration_date, with_coupon=True):
     """Stripe's invoice preview for the proposed swap. This
     account's API version has no GET /invoices/upcoming (404 on
     the first live quote, Dec 3 2026) - previews are
@@ -4507,8 +4542,9 @@ def _switch_preview(ctx, to_plan, proration_date):
          "subscription_details[items][0][price]": target["price_id"],
          "subscription_details[proration_date]": str(proration_date),
          "subscription_details[proration_behavior]":
-             "create_prorations",
-         "discounts[0][coupon]": offer["coupon_id"]}
+             "create_prorations"}
+    if with_coupon:
+        f["discounts[0][coupon]"] = offer["coupon_id"]
     if sub.get("status") == "trialing" and sub.get("trial_end"):
         f["subscription_details[trial_end]"] = str(
             int(sub["trial_end"]))
@@ -4563,40 +4599,23 @@ async def switch_quote(request: Request):
                 f'<div class="big">Not this time.</div><p>{problem}'
                 "</p>" + _SWITCH_FORM)
         offer = ctx["offer"]
+        pdate = int(time.time())
         try:
-            preview = _switch_preview(ctx, to_plan, int(time.time()))
+            preview = _switch_preview(ctx, to_plan, pdate)
         except Exception as e:
             print(f"[switch] preview failed for {email}: {e}",
                   flush=True)
             return _switch_page(
                 '<div class="big">One moment.</div><p>I could not '
                 "price that switch just now - try again in a "
-                f"minute.</p><!-- preview error: {e} -->"
-                + _SWITCH_FORM)
+                "minute.</p>" + _SWITCH_FORM)
+        try:
+            plain = _switch_preview(ctx, to_plan, pdate,
+                                    with_coupon=False)
+        except Exception:
+            plain = None
         qf = _switch_quote_fields(preview, PROMO_PLANS[to_plan]
-                                  ["price_id"])
-        _plines = []
-        for _ln in (preview.get("lines") or {}).get("data") or []:
-            _sid = ((_ln.get("parent") or {})
-                    .get("subscription_item_details") or {})
-            _plines.append({
-                "amount": _ln.get("amount"),
-                "desc": _ln.get("description"),
-                "proration": _sid.get("proration"),
-                "price": (((_ln.get("pricing") or {})
-                           .get("price_details") or {})
-                          .get("price")),
-                "period": _ln.get("period"),
-                "discount_amounts": _ln.get("discount_amounts")})
-        _dbg = ("<!-- preview dump: "
-                + json.dumps({
-                    "amount_due": preview.get("amount_due"),
-                    "total": preview.get("total"),
-                    "subtotal": preview.get("subtotal"),
-                    "total_discount_amounts":
-                        preview.get("total_discount_amounts"),
-                    "lines": _plines}).replace("--", "-")
-                + " -->")
+                                  ["price_id"], plain)
         token = signer.dumps(
             {"e": email, "t": to_plan, "c": offer["coupon_id"],
              "exp": time.time() + 900})
@@ -4605,6 +4624,15 @@ async def switch_quote(request: Request):
             "when your free trial ends on "
             + (_fmt_day(ctx["sub"].get("trial_end")) or "trial end")
             if trialing else "today")
+        disc_line = (
+            f"{offer['percent']}% off: "
+            f"-{_fmt_cents(qf['discount_cents'])}<br>"
+            if qf["discount_cents"] is not None else "")
+        next_line = (
+            f" After that it renews at "
+            f"{_fmt_cents(qf['next_amount_cents'])} on "
+            f"{_fmt_day(qf['next_charge_ts'])}."
+            if qf["next_amount_cents"] else "")
         body = (
             '<div class="big">Your switch price.</div>'
             f"<p>From {ctx['cur_key'].capitalize()} "
@@ -4615,16 +4643,15 @@ async def switch_quote(request: Request):
             f"{_fmt_cents(SWITCH_PLAN_CENTS[to_plan])}<br>"
             f"Credit for your unused time: "
             f"-{_fmt_cents(qf['proration_credit_cents'])}<br>"
-            f"{offer['percent']}% off: "
-            f"-{_fmt_cents(qf['discount_cents'])}</p>"
+            f"{disc_line}</p>"
             f'<p><b>First charge: '
-            f"{_fmt_cents(qf['amount_due_cents'])}</b>, charged "
-            f"{charge_when}. Your new term runs to "
-            f"{_fmt_day(qf['new_period_end'])}.</p>"
+            f"{_fmt_cents(qf['first_charge_cents'])}</b>, charged "
+            f"{charge_when} - it covers {to_plan.capitalize()} "
+            f"from now to {_fmt_day(qf['new_period_end'])}."
+            f"{next_line}</p>"
             "<p>Nothing changes until you confirm. Your "
             "subscription stays the same one - no new checkout, "
             "no double billing.</p>"
-            f"{_dbg}"
             '<form method="post" action="/switch/confirm">'
             f'<input type="hidden" name="token" value="{token}">'
             '<p><button class="btn" type="submit" '
@@ -4679,6 +4706,11 @@ async def switch_confirm(request: Request):
                 "Switch once your first payment lands.</p>")
         target = PROMO_PLANS[to_plan]
         proration_date = int(time.time())
+        try:
+            plain_inv = _switch_preview(ctx, to_plan, proration_date,
+                                        with_coupon=False)
+        except Exception:
+            plain_inv = None
         fields = {"items[0][id]": ctx["item"]["id"],
                   "items[0][price]": target["price_id"],
                   "proration_behavior": "create_prorations",
@@ -4712,18 +4744,18 @@ async def switch_confirm(request: Request):
             if invs and (invs[0].get("created") or 0) >= (
                     proration_date - 300):
                 actual = _switch_quote_fields(invs[0],
-                                              target["price_id"])
+                                              target["price_id"],
+                                              plain_inv)
         except Exception:
             actual = None
         if actual is None:
             try:
-                post = _stripe_post(
-                    "invoices/create_preview",
-                    {"subscription": sub["id"]})
+                post = _switch_preview(ctx, to_plan, proration_date)
                 actual = _switch_quote_fields(post,
-                                              target["price_id"])
+                                              target["price_id"],
+                                              plain_inv)
             except Exception:
-                actual = {"amount_due_cents": None,
+                actual = {"first_charge_cents": None,
                           "proration_credit_cents": None,
                           "discount_cents": None}
         _stamp_switch_used(con, email)
@@ -4735,7 +4767,7 @@ async def switch_confirm(request: Request):
         con.commit()
         print(f"[switch] switched {email} {ctx['cur_key']} -> "
               f"{to_plan} ({offer['percent']}% off) sub={sub['id']} "
-              f"due={actual.get('amount_due_cents')} end={new_end}",
+              f"due={actual.get('first_charge_cents')} end={new_end}",
               flush=True)
         trial_note = ""
         if trialing:
@@ -4753,7 +4785,7 @@ async def switch_confirm(request: Request):
             '<div class="big">You are switched.</div>'
             f"<p>You are on {to_plan.capitalize()} now "
             f"({SWITCH_PLAN_BLURB[to_plan]}). First charge: "
-            f"<b>{_fmt_cents(actual.get('amount_due_cents'))}</b> "
+            f"<b>{_fmt_cents(actual.get('first_charge_cents'))}</b> "
             f"(credit -"
             f"{_fmt_cents(actual.get('proration_credit_cents'))}, "
             f"{offer['percent']}% off -"
