@@ -3516,7 +3516,7 @@ def _fl_unsub_link(email: str, token: str) -> str:
 
 # Latest-levels cache (Nov 23 2026): the most recent daily send's
 # payload, kept so a brand-new signup can be emailed the levels
-# instantly instead of waiting for the next 9 AM CT send. Single
+# instantly instead of waiting for the next 9:30 AM CT send. Single
 # row (id=1). Mirrored by the VM like the list itself.
 FL_CACHE_COLS = ("date", "spy_price", "call_wall", "put_wall",
                  "gamma_flip", "chart_png_base64")
@@ -3576,13 +3576,15 @@ def _winnipeg_today():
 def _fl_welcome_send(email: str, token: str) -> bool:
     """Short welcome email for a new free-levels signup. No
     levels, no chart - the levels arrive with the daily email at
-    9:00 AM CT, 30 minutes after the open (Justin's call,
-    Nov 23, 2026: welcome only at signup, replacing the instant
-    levels email built earlier that night)."""
+    9:30 AM CT, one hour after the open (send time moved from
+    9:00 AM CT on Dec 7, 2026 on Justin's order; the original
+    welcome-only shape is Justin's call, Nov 23, 2026,
+    replacing the instant levels email built earlier that
+    night)."""
     unsub = _fl_unsub_link(email, token)
     body = (
         "Welcome to the free SPY gamma levels list.\n\n"
-        "Every trading day at about 9:00 AM CT - 30 minutes "
+        "Every trading day at about 9:30 AM CT - one hour "
         "after the open - you will get an email with that "
         "day's SPY gamma levels: the reference price, the "
         "call wall, the put wall and the gamma flip, with "
@@ -3609,7 +3611,7 @@ def free_levels_signup(payload: dict):
     duplicate on an already-active row) a short welcome email
     goes to that address; the response reports it as
     welcome_sent. No levels at signup - they arrive with the
-    daily 9:00 AM CT email."""
+    daily 9:30 AM CT email."""
     email = (payload.get("email") or "").strip().lower()
     if not _fl_email_ok(email):
         return JSONResponse({"ok": False, "detail": "invalid email"},
