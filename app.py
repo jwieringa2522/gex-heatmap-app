@@ -2009,7 +2009,7 @@ def stripe_referral_setup(key: str = ""):
             src = next(
                 (l for l in links
                  if (l.get("url") or "").endswith(
-                     "00wdR86YK3Qn9nWaxBcs800")), None)
+                     "14A00i4QC86D0Rq0X1cs806")), None)
             if not src:
                 return JSONResponse(
                     {"detail": "monthly source link not found",
@@ -2125,7 +2125,7 @@ def stripe_notrial_setup(payload: dict = None, key: str = ""):
             src_link = next(
                 (l for l in links
                  if (l.get("url") or "").endswith(
-                     "00wdR86YK3Qn9nWaxBcs800")), None)
+                     "14A00i4QC86D0Rq0X1cs806")), None)
         if not src_link:
             return JSONResponse(
                 {"detail": "monthly source link not found", **out},
@@ -2160,6 +2160,21 @@ def stripe_notrial_setup(payload: dict = None, key: str = ""):
             "allow_promotion_codes")
         out["new_monthly_after_completion"] = (
             check.get("after_completion") or {}).get("type")
+        out["src_confirmation_message"] = (
+            (src_link.get("after_completion") or {}).get(
+                "hosted_confirmation") or {}).get("custom_message")
+        out["new_confirmation_message"] = (
+            (check.get("after_completion") or {}).get(
+                "hosted_confirmation") or {}).get("custom_message")
+        others = {}
+        for _pn, _pp in PROMO_PLANS.items():
+            if _pn == "monthly":
+                continue
+            _ol = _stripe_get(f"payment_links/{_pp['link_id']}")
+            others[_pn] = (
+                (_ol.get("after_completion") or {}).get(
+                    "hosted_confirmation") or {}).get("custom_message")
+        out["other_confirmation_messages"] = others
         new_ref = next(
             (l for l in links
              if (l.get("metadata") or {}).get("sbyb")
@@ -2186,6 +2201,17 @@ def stripe_notrial_setup(payload: dict = None, key: str = ""):
                              {"active": "false"})
                 deact.append(l.get("id"))
         out["old_referrals_deactivated"] = deact
+        cm = payload.get("confirmation_message")
+        if cm:
+            upd = {
+                "after_completion[type]": "hosted_confirmation",
+                "after_completion[hosted_confirmation]"
+                "[custom_message]": cm}
+            for _lid in payload.get(
+                    "confirmation_link_ids",
+                    [new_monthly["id"], new_ref["id"]]):
+                _stripe_post(f"payment_links/{_lid}", upd)
+            out["confirmation_message_set"] = True
         want = payload.get("deactivate_monthly_id")
         if want and want != new_monthly.get("id"):
             _stripe_post(f"payment_links/{want}",
@@ -2217,9 +2243,9 @@ PROMO_CODES = {10: "SAVE10", 15: "SAVE15", 20: "SAVE20", 25: "SAVE25",
                30: "SAVE30", 40: "SAVE40"}
 PROMO_PLANS = {
     "monthly": {
-        "link_id": "plink_1UWiKEAK6giYlerxHKeQ984B",
+        "link_id": "plink_1Uk4y1AK6giYlerxSb9YMXoY",
         "price_id": "price_1UWiGQAK6giYlerxdra2TD2c",
-        "url": "https://buy.stripe.com/00wdR86YK3Qn9nWaxBcs800"},
+        "url": "https://buy.stripe.com/14A00i4QC86D0Rq0X1cs806"},
     "quarterly": {
         "link_id": "plink_1UWiLDAK6giYlerxmsrkVKwR",
         "price_id": "price_1UWiGQAK6giYlerxF8hY4i74",
