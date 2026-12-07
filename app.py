@@ -241,6 +241,84 @@ def get_or_build(ticker: str, user: dict):
         return png_path, read, d.get("as_of_ts", ""), ex, False, uses_left(tg_id)
 
 
+# ---------- public live SPY heatmap (marketing-site embed) ----------
+def _eastern_offset_hours(ts):
+    """US Eastern UTC offset from the epoch alone (this VM's
+    tzdata is unreliable): EDT (-4) from the second Sunday of
+    March 07:00 UTC to the first Sunday of November 06:00 UTC,
+    EST (-5) otherwise."""
+    import datetime
+    year = datetime.datetime.fromtimestamp(
+        ts, datetime.timezone.utc).year
+
+    def _sunday(y, m, n):
+        first = datetime.date(y, m, 1)
+        return 1 + (6 - first.weekday()) % 7 + 7 * (n - 1)
+
+    start = datetime.datetime(
+        year, 3, _sunday(year, 3, 2), 7,
+        tzinfo=datetime.timezone.utc).timestamp()
+    end = datetime.datetime(
+        year, 11, _sunday(year, 11, 1), 6,
+        tzinfo=datetime.timezone.utc).timestamp()
+    return -4 if start <= ts < end else -5
+
+
+def _public_spy_ttl():
+    """Refresh cadence for the public SPY heatmap: 5 minutes
+    during US market hours (Mon-Fri 9:30-16:00 ET), 30 minutes
+    otherwise - the underlying delayed quotes barely move
+    outside the session."""
+    import datetime
+    ts = time.time()
+    et = datetime.datetime.fromtimestamp(
+        ts + _eastern_offset_hours(ts) * 3600,
+        datetime.timezone.utc)
+    if (et.weekday() < 5 and (et.hour, et.minute) >= (9, 30)
+            and et.hour < 16):
+        return 5 * 60
+    return 30 * 60
+
+
+@app.get("/public/spy-heatmap.png")
+def public_spy_heatmap():
+    """Public, SPY-only live heatmap image for the marketing
+    site's /gex-heatmap/ page (Justin's order, Dec 7 2026). No
+    login and no member quota: it serves the shared SPY heatmap
+    PNG and rebuilds it once it is older than the cadence above.
+    If a rebuild fails, the last good PNG is served rather than
+    an error."""
+    png_path, txt_path, meta_path = _paths("SPY")
+    ttl = _public_spy_ttl()
+
+    def _is_fresh():
+        return (os.path.exists(png_path)
+                and time.time() - os.path.getmtime(png_path) < ttl)
+
+    if not _is_fresh():
+        with BUILD_LOCK:
+            if not _is_fresh():
+                try:
+                    d = gex_heatmap.heatmap_data("SPY")
+                    render_mpl.render(d, png_path)
+                    with open(txt_path, "w") as f:
+                        f.write(gex_heatmap.describe(d))
+                    with open(meta_path, "w") as f:
+                        f.write(d.get("as_of_ts", ""))
+                    with open(txt_path + ".extras.json", "w") as f:
+                        json.dump(gex_heatmap.page_extras(d), f)
+                except Exception as e:
+                    print(f"[public-heatmap] SPY build failed: {e}",
+                          flush=True)
+    if not os.path.exists(png_path):
+        return JSONResponse({"detail": "heatmap unavailable"},
+                            status_code=503)
+    resp = FileResponse(png_path, media_type="image/png")
+    resp.headers["Cache-Control"] = "public, max-age=300"
+    resp.headers["Access-Control-Allow-Origin"] = "*"
+    return resp
+
+
 # ---------- pages ----------
 LOGIN_PAGE = """<!DOCTYPE html>
 <html lang="en"><head><meta charset="utf-8">
