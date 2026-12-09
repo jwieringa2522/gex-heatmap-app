@@ -2305,6 +2305,64 @@ def stripe_notrial_setup(payload: dict = None, key: str = ""):
             status_code=502)
 
 
+@app.post("/stripe/trial-restore")
+def stripe_trial_restore(payload: dict = None, key: str = ""):
+    """Keyed (Dec 9 2026, Justin's order - the 3-day free trial is
+    BACK on Monthly only): reactivate the pre-Dec-7 Monthly link
+    (cs800, 3-day trial already configured) and the pre-Dec-7
+    referral link (cs805, trial + REF10). Call again with
+    {"deactivate": ["<plink id>", ...]} to deactivate the Dec 7
+    no-trial links (cs806 / cs807) once the site points at the
+    trial links. Reports the live settings of both restored links
+    so the caller can verify the trial before switching traffic."""
+    if not _key_ok(key):
+        return JSONResponse({"detail": "not found"}, status_code=404)
+    if not STRIPE_SECRET_KEY:
+        return JSONResponse({"detail": "stripe key not configured"},
+                            status_code=500)
+    payload = payload or {}
+    out = {}
+    MONTHLY_TRIAL_ID = "plink_1UWiKEAK6giYlerxHKeQ984B"
+    REFERRAL_TRIAL_ID = "plink_1UZFvvAK6giYlerx82HaYR8V"
+    try:
+        for lid, label in ((MONTHLY_TRIAL_ID, "monthly"),
+                           (REFERRAL_TRIAL_ID, "referral")):
+            cur = _stripe_get(f"payment_links/{lid}")
+            if not cur.get("active"):
+                cur = _stripe_post(f"payment_links/{lid}",
+                                   {"active": "true"})
+            out[f"{label}_id"] = cur.get("id")
+            out[f"{label}_url"] = cur.get("url")
+            out[f"{label}_active"] = cur.get("active")
+            out[f"{label}_trial_days"] = (
+                cur.get("subscription_data") or {}).get(
+                    "trial_period_days")
+            out[f"{label}_allow_promo"] = cur.get(
+                "allow_promotion_codes")
+            out[f"{label}_custom_fields"] = [
+                (cf.get("label") or {}).get("custom")
+                for cf in cur.get("custom_fields") or []]
+            out[f"{label}_confirmation_message"] = (
+                (cur.get("after_completion") or {}).get(
+                    "hosted_confirmation") or {}).get("custom_message")
+        _REF_LINK_CACHE.update(
+            {"url": out.get("referral_url"), "ts": time.time()})
+        deact = []
+        for lid in payload.get("deactivate") or []:
+            if lid in (MONTHLY_TRIAL_ID, REFERRAL_TRIAL_ID):
+                continue
+            _stripe_post(f"payment_links/{lid}", {"active": "false"})
+            chk = _stripe_get(f"payment_links/{lid}")
+            deact.append({"id": lid, "active": chk.get("active"),
+                          "url": chk.get("url")})
+        out["deactivated"] = deact
+        return out
+    except Exception as e:
+        return JSONResponse(
+            {"detail": f"trial restore failed: {e}", **out},
+            status_code=502)
+
+
 # ---------- recurring random promos (Justin's program, Nov 13 2026) ----------
 # Every other week, one promo: 10% or 15% off the FIRST payment on
 # Monthly, Quarterly, Yearly and Lifetime (duration=once coupons
@@ -2321,9 +2379,9 @@ PROMO_CODES = {10: "SAVE10", 15: "SAVE15", 20: "SAVE20", 25: "SAVE25",
                30: "SAVE30", 40: "SAVE40"}
 PROMO_PLANS = {
     "monthly": {
-        "link_id": "plink_1Uk4y1AK6giYlerxSb9YMXoY",
+        "link_id": "plink_1UWiKEAK6giYlerxHKeQ984B",
         "price_id": "price_1UWiGQAK6giYlerxdra2TD2c",
-        "url": "https://buy.stripe.com/14A00i4QC86D0Rq0X1cs806"},
+        "url": "https://buy.stripe.com/14A00i4QC86D0Rq0X1cs800"},
     "quarterly": {
         "link_id": "plink_1UWiLDAK6giYlerxmsrkVKwR",
         "price_id": "price_1UWiGQAK6giYlerxF8hY4i74",
@@ -3591,7 +3649,8 @@ def _fl_welcome_send(email: str, token: str) -> bool:
         "the SPY gamma chart.\n\n"
         "Members get the full brief before the open, with "
         "my read on the levels and QQQ included. If you "
-        "want in on that, you can join at "
+        "want in on that, your first look is free: start a "
+        "3-day free trial at "
         "https://spybeforeyoubuytrading.com\n\n"
         "SpyBeforeYouBuy\n\n"
         "You are getting this because you signed up for free "
@@ -3871,7 +3930,8 @@ def _fl_html_body(vals: dict, unsub_link: str,
         + (f"<p>{_esc(extra_line)}</p>" if extra_line else "")
         + "<p>Members got the full brief before the open - the "
         "read on what these levels mean, the QQQ levels, and "
-        "the day's plan. You can join at "
+        "the day's plan. Your first look is free: start a "
+        "3-day free trial at "
         f"<a href='{trial}'>{trial}</a></p>"
         "<p>SpyBeforeYouBuy</p>"
         "<p style='font-size:12px;color:#666666'>You are getting "
@@ -3975,7 +4035,8 @@ def free_levels_send(payload: dict, key: str = ""):
             f"Gamma flip: ${vals['gamma_flip']}\n\n"
             "Members got the full brief before the open - the "
             "read on what these levels mean, the QQQ levels, and "
-            "the day's plan. You can join at "
+            "the day's plan. Your first look is free: start a "
+        "3-day free trial at "
             "https://spybeforeyoubuytrading.com\n\n"
             "SpyBeforeYouBuy\n\n"
             "You are getting this because you signed up for free "
@@ -4102,7 +4163,10 @@ def _welcome_compose(sub: dict) -> tuple[str, str]:
     from welcome_email.py, wording unchanged)."""
     plan = sub.get("plan") or "Membership"
     status = sub.get("status") or ""
-    trial = ""  # Trials removed Dec 7 2026 (Justin's order).
+    trial = ("\nYour 3-day free trial has started. Your card is only "
+             "charged if you stay past the trial. The free trial is "
+             "one per person, ever."
+             if status == "trialing" else "")
     if plan == IO_PLAN:
         body = f"""Hi - thanks for joining SpyBeforeYouBuy. Your Indicators Only plan is active.{trial}
 
@@ -8408,10 +8472,14 @@ GEMINI_MODEL = os.environ.get("GEMINI_MODEL", "gemini-3.8-flash")
 _SUPPORT_FACTS = """SpyBeforeYouBuy facts (the ONLY facts you may use):
 - Plans (USD): Monthly $20/month, Quarterly $45/quarter, Yearly $150/year,
   Lifetime $500 one payment, Indicators Only $10/month.
-- There is no free trial on any plan. Monthly is $20/month,
-  charged at signup, and every plan is charged at checkout.
+- Monthly starts with a 3-day free trial. A card is required for
+  the trial. The trial is one per person, ever - if you have had a
+  free trial before, a new Monthly signup is charged right away,
+  with no trial.
 - Refunds: all sales are final once a payment has been charged -
   there are no refunds on any plan, and renewals are final too.
+  The try-before-you-buy is the 3-day free trial on Monthly:
+  cancelling during the trial means the member is never charged.
   Refund requests and cancellations are only ever handled by
   email to the support address, never in chat.
 - Promos run from time to time for a few days - 10 or 15% off the
@@ -8508,8 +8576,8 @@ _FALLBACK_ANSWER = ("I do not have a solid answer for that one. Email "
 _PLANS_ANSWER = ("Plans (all USD): Monthly $20/month, Quarterly "
                  "$45/quarter, Yearly $150/year, Lifetime $500 one "
                  "payment, and Indicators Only $10/month.\n"
-                 "Monthly is charged at signup - there is no free trial, "
-                 "and all sales are final. Every full plan carries the same core "
+                 "Monthly starts with a 3-day free trial (card required, "
+                 "one per person, ever). Every full plan carries the same core "
                  "membership - Yearly and Lifetime also add GEX Heatmaps "
                  "PRO. Indicators Only is just the TradingView "
                  "indicators, with no Telegram channel, alerts, GEX "
@@ -8551,8 +8619,8 @@ def _scripted_answer(q: str) -> str | None:
         return any(p in n for p in ps)
 
     if len(words) <= 3 and has("hi", "hello", "hey"):
-        return ("Hi there. Questions about plans and prices, "
-                "TradingView setup, alerts, refunds, or "
+        return ("Hi there. Questions about plans and prices, the "
+                "free trial, TradingView setup, alerts, refunds, or "
                 "the GEX app? Ask away - I will get you sorted.")
     if phrase("are you a bot", "are you a robot", "are you ai",
               "are you an ai", "are you human",
@@ -8560,7 +8628,7 @@ def _scripted_answer(q: str) -> str | None:
               "am i talking to a bot", "talking to a bot",
               "talking to an ai", "are you a real person"):
         return ("You are through to SpyBeforeYouBuy Support - ask me "
-                "about plans and prices, TradingView "
+                "about plans and prices, the free trial, TradingView "
                 "setup, alerts, refunds, or the GEX app and I will get "
                 f"you sorted. For anything I cannot sort out here, "
                 f"email {SUPPORT_EMAIL}.")
@@ -8601,25 +8669,27 @@ def _scripted_answer(q: str) -> str | None:
         return ("I cannot process that from this chat - email "
                 f"{SUPPORT_EMAIL} with the email you subscribed "
                 "with and it will be taken care of there. The policy "
-                "it runs on: once a payment has been charged, "
+                "it runs on: cancelling during the free trial means "
+                "no charge at all; once a payment has been charged, "
                 "all sales are final - there are no refunds on any "
                 "plan, including renewals and Lifetime.")
     if is_trial and is_cancel and is_refund:
-        return ("Good question - there is no free trial, so a "
-                "signup is charged right away. Once a payment has "
-                "gone through, all sales are final - there are no "
-                "refunds on any plan, and cancelling just stops "
-                "the next renewal. If you think a charge is "
-                "wrong, "
+        return ("Good question - the trial is the free look. If "
+                "you cancel during the 3-day free trial, you are "
+                "never charged, so there is nothing to refund. Once "
+                "the trial ends and a payment goes through, all "
+                "sales are final - there are no refunds on any "
+                "plan, and cancelling after that just stops the "
+                "next renewal. If you think a charge is wrong, "
                 f"email {SUPPORT_EMAIL}.")
     if is_trial and is_cancel and has(
             "charge", "charged", "pay", "billed", "bill"):
-        return ("There is no free trial, so there is no trial "
-                "to cancel - a signup is charged right away. "
-                "Cancelling stops the next renewal, and your "
-                "access runs to the end of the period you paid "
-                "for. Once a payment has been charged, all sales "
-                "are final.")
+        return ("No - cancelling during the 3-day free trial means "
+                "you are never charged at all. Your access runs to "
+                "the end of the trial, and that is the end of it: "
+                "no charge, and nothing to refund. The card is only "
+                "charged if you are still subscribed when the trial "
+                "ends.")
     if is_refund and (has("renewal", "renewed", "renews",
                           "renewing")
                       or phrase("charged again", "second charge")):
@@ -8639,7 +8709,9 @@ def _scripted_answer(q: str) -> str | None:
             "already had a refund"):
         return ("All sales are final once a payment has been "
                 "charged - there are no refunds on any plan, so "
-                "there is no second refund either.")
+                "there is no second refund either. That is what "
+                "the free trial is for: Monthly gives you 3 days "
+                "to try everything before any charge.")
     if is_refund and phrase("how long"):
         return ("There are no refunds to wait on - all sales "
                 "are final once a payment has been charged. If "
@@ -8649,7 +8721,9 @@ def _scripted_answer(q: str) -> str | None:
     if has("refund", "refunds") or phrase("money back"):
         return ("No - all sales are final once a payment has "
                 "been charged, on every plan, and renewals are "
-                "final too. If you think a charge is wrong, "
+                "final too. Monthly starts with a 3-day free "
+                "trial, so you can try everything before ever "
+                "being charged. If you think a charge is wrong, "
                 f"email {SUPPORT_EMAIL} and it will be looked at.")
     if has("promo", "promotion", "discount", "coupon") or phrase(
             "promo code", "discount code", "on sale"):
@@ -8689,30 +8763,37 @@ def _scripted_answer(q: str) -> str | None:
         # price). Lead with the plan's price, then the trial facts.
         if phrase("indicators only"):
             return ("Indicators Only is $10/month, charged at "
-                    "checkout - and there is no free trial on any "
-                    "plan, so every signup is charged right away.")
+                    "checkout - the free trial is only on Monthly: "
+                    "3 days free, then $20/month, card required, "
+                    "one trial per person, ever.")
         if has("quarterly"):
             return ("Quarterly is $45/quarter, charged at "
-                    "checkout - and there is no free trial on any "
-                    "plan, so every signup is charged right away.")
+                    "checkout - the free trial is only on Monthly: "
+                    "3 days free, then $20/month, card required, "
+                    "one trial per person, ever.")
         if has("yearly"):
             return ("Yearly is $150/year, charged at checkout - "
-                    "and there is no free trial on any plan, so "
-                    "every signup is charged right away.")
+                    "the free trial is only on Monthly: 3 days "
+                    "free, then $20/month, card required, one "
+                    "trial per person, ever.")
         if has("lifetime"):
             return ("Lifetime is $500, one payment at checkout - "
-                    "and there is no free trial on any plan, so "
-                    "every signup is charged right away.")
-        return ("Monthly is $20/month, charged at signup - there "
-                "is no free trial. You get everything in the "
-                "membership from day one, and you can cancel any "
-                "time to stop future charges. All sales are final.")
+                    "the free trial is only on Monthly: 3 days "
+                    "free, then $20/month, card required, one "
+                    "trial per person, ever.")
+        return ("Monthly is $20/month, and it starts with a "
+                "3-day free trial - card required, one trial per "
+                "person, ever. You get everything in the "
+                "membership during the trial, and you can cancel "
+                "before the trial ends and never be charged.")
     if has("trial") or phrase("free week", "try it free", "try free"):
-        return ("There is no free trial. Every plan is charged "
-                "at checkout - Monthly is $20/month - and all sales "
-                "are final, with no refunds on any plan. You get "
-                "everything in the membership from day one, and "
-                "you can cancel any time to stop future charges.")
+        return ("Monthly starts with a 3-day free trial - card "
+                "required, one trial per person, ever. If you have "
+                "already had a free trial, a new Monthly signup is "
+                "charged right away instead. You get everything in "
+                "the membership during the trial, and you can cancel "
+                "before the trial ends and never be charged. The other "
+                "plans are charged at checkout.")
     if phrase("billing link", "billing portal",
               "manage my subscription", "manage subscription",
               "manage my account", "update my card",
@@ -8788,10 +8869,10 @@ def _scripted_answer(q: str) -> str | None:
     if phrase("how do i pay", "how to pay") or has(
             "stripe", "payment") or phrase("credit card", "debit card"):
         return ("Checkout is handled securely by Stripe - your card "
-                "details never touch this site. Every plan is "
-                "charged at checkout and renews automatically "
-                "until you cancel. All sales are final - there "
-                "are no refunds on any plan.")
+                "details never touch this site. Monthly starts with a "
+                "3-day free trial, card required, one per person, "
+                "ever. The other plans are charged at checkout and "
+                "renew automatically until you cancel.")
     # ---- TradingView guide flows ----
     if has("verify") and has("email", "tradingview", "account"):
         return ("TradingView emails you a verification link when you "
@@ -8964,8 +9045,9 @@ def _scripted_answer(q: str) -> str | None:
     if has("plan", "plans", "subscription", "subscribe", "join",
            "membership") and has("get", "access", "after", "how",
                                  "want", "start"):
-        return ("Pick a plan on the site and check out - every "
-                "plan is charged at checkout. After checkout you "
+        return ("Pick a plan on the site and check out - Monthly "
+                "starts with a 3-day free trial (one per person, "
+                "ever). After checkout you "
                 "accept a short disclaimer and get your personal "
                 "Telegram invite, and you enter your TradingView "
                 "username at checkout so the indicators can be "
@@ -9148,7 +9230,7 @@ async def support_chat(request: Request):
     if not question:
         return JSONResponse(
             {"answer": "Type a question and I will answer it - plans, "
-                       "TradingView setup, alerts, "
+                       "the free trial, TradingView setup, alerts, "
                        "refunds, or the GEX app.",
              "source": "script"},
             headers=cors)

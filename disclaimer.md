@@ -182,12 +182,14 @@ or redistribution of Content is at the Operator's sole discretion. Sharing,
 reselling, screenshotting for distribution, or otherwise redistributing the
 Content or your access link will result in immediate removal without refund.
 
-For subscriptions purchased through the Spy Before You Buy website:
-there is no free trial on any plan - every plan is charged at
-checkout. All sales are final once a payment has been charged -
-there are no refunds on any plan, including renewals and Lifetime.
-Cancelling stops future charges; access continues to the end of
-the paid period.
+For subscriptions purchased through the Spy Before You Buy website: the
+Monthly plan starts with a 3-day free trial, and a payment card is required
+to start it; cancel during the trial and you pay nothing. The free trial is
+one per person, ever - if you have used a free trial before, a new Monthly
+subscription starts as a paid subscription right away. All sales are
+final once a payment has been charged - there are no refunds on any
+plan, including renewals and Lifetime. Cancelling stops future
+charges; access continues to the end of the paid or trial period.
 
 ## 16. FORWARD-LOOKING STATEMENTS
 
