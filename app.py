@@ -2381,7 +2381,7 @@ PROMO_PLANS = {
     "monthly": {
         "link_id": "plink_1UWiKEAK6giYlerxHKeQ984B",
         "price_id": "price_1UWiGQAK6giYlerxdra2TD2c",
-        "url": "https://buy.stripe.com/14A00i4QC86D0Rq0X1cs800"},
+        "url": "https://buy.stripe.com/00wdR86YK3Qn9nWaxBcs800"},
     "quarterly": {
         "link_id": "plink_1UWiLDAK6giYlerxmsrkVKwR",
         "price_id": "price_1UWiGQAK6giYlerxF8hY4i74",
