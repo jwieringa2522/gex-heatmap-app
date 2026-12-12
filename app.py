@@ -2376,7 +2376,21 @@ def stripe_trial_restore(payload: dict = None, key: str = ""):
 # reads the public GET /promo/state; the site-promo-machine cron
 # flips codes through the keyed endpoints below.
 PROMO_CODES = {10: "SAVE10", 15: "SAVE15", 20: "SAVE20", 25: "SAVE25",
-               30: "SAVE30", 40: "SAVE40"}
+               30: "SAVE30", 40: "SAVE40", 50: "SAVE50"}
+# Tiered flash sale (Justin's order Dec 12, 2026): each plan gets its
+# own percent, all four codes live at once. All plans share ONE Stripe
+# product, so coupons cannot be locked per-plan; instead each code
+# carries a restrictions[minimum_amount] floor (cents) so a bigger
+# code can never apply to a cheaper plan than its tier:
+# SAVE25 no floor (Monthly), SAVE30 >= $45 (blocks Monthly),
+# SAVE40 >= $150 (blocks Monthly/Quarterly), SAVE50 >= $500
+# (Lifetime only). Cross-use can never beat the intended tier.
+TIERED_PLAN_PCT = {"monthly": 25, "quarterly": 30,
+                   "yearly": 40, "lifetime": 50}
+TIERED_MIN_CENTS = {25: 0, 30: 4500, 40: 15000, 50: 50000}
+TIERED_BANNER = ("FLASH SALE: 25-50% OFF. The longer you commit, "
+                 "the more you save. Lifetime half price. "
+                 "Ends tonight.")
 PROMO_PLANS = {
     "monthly": {
         "link_id": "plink_1UWiKEAK6giYlerxHKeQ984B",
@@ -2441,9 +2455,41 @@ def _promo_state(force=False):
             and now - _PROMO_STATE_CACHE["ts"] < 60):
         return _PROMO_STATE_CACHE["data"]
     state = {"active": False}
+    # Tiered flash first: live only when ALL FOUR tier codes are
+    # active, unexpired and stamped sbyb_mode=tiered. A partial
+    # tiered set reads as no promo (fail-closed), never as a
+    # single-code sale at the wrong percent.
+    tier_live = {}
+    for plan, pct in TIERED_PLAN_PCT.items():
+        promo = _promo_find_code(PROMO_CODES[pct])
+        if not promo or not promo.get("active"):
+            tier_live = None
+            break
+        md = promo.get("metadata") or {}
+        if md.get("sbyb_mode") != "tiered":
+            tier_live = None
+            break
+        exp = promo.get("expires_at")
+        if not exp:
+            raw = md.get("sbyb_ends_at")
+            exp = int(raw) if raw else None
+        if exp and exp <= now:
+            tier_live = None
+            break
+        tier_live[plan] = {"percent": pct, "code": PROMO_CODES[pct],
+                           "ends_at": exp}
+    if tier_live:
+        ends = min(v["ends_at"] for v in tier_live.values()
+                   if v["ends_at"])
+        state = {"active": True, "mode": "tiered", "ends_at": ends,
+                 "tiers": tier_live, "banner": TIERED_BANNER}
+        _PROMO_STATE_CACHE.update({"data": state, "ts": now})
+        return state
     for pct, code_str in PROMO_CODES.items():
         promo = _promo_find_code(code_str)
         if not promo or not promo.get("active"):
+            continue
+        if (promo.get("metadata") or {}).get("sbyb_mode") == "tiered":
             continue
         # Window end: the code's own expires_at when set, else the
         # ends_at stamped into its metadata at activation (this API
@@ -2478,6 +2524,20 @@ def promo_state():
         state = _promo_state()
         if not state.get("active"):
             return {"active": False}
+        if state.get("mode") == "tiered":
+            return {
+                "active": True,
+                "mode": "tiered",
+                "ends_at": state.get("ends_at"),
+                "banner": state.get("banner"),
+                "tiers": {plan: {"percent": t["percent"],
+                                 "code": t["code"]}
+                          for plan, t in state["tiers"].items()},
+                "checkout": {
+                    plan: (f"{PROMO_PLANS[plan]['url']}"
+                           f"?prefilled_promo_code={t['code']}")
+                    for plan, t in state["tiers"].items()},
+            }
         code = state["code"]
         return {
             "active": True,
@@ -2622,17 +2682,137 @@ def promo_activate(payload: dict, key: str = ""):
                                f"run /promo/setup first"},
                     status_code=409)
             if p2 == pct:
+                # A tiered flash may have left a minimum-amount
+                # floor on this code; clear it (verified) so a
+                # single-code sale discounts every plan again.
+                _promo_set_restriction(promo["id"], 0)
                 _stripe_post(f"promotion_codes/{promo['id']}", {
                     "active": "true",
-                    "metadata[sbyb_ends_at]": str(int(ends_at))})
+                    "metadata[sbyb_ends_at]": str(int(ends_at)),
+                    "metadata[sbyb_mode]": ""})
             elif promo.get("active"):
-                _stripe_post(f"promotion_codes/{promo['id']}",
-                             {"active": "false"})
+                _stripe_post(f"promotion_codes/{promo['id']}", {
+                    "active": "false", "metadata[sbyb_mode]": ""})
         _PROMO_STATE_CACHE.update({"data": None, "ts": 0.0})
         return {"ok": True, "state": _promo_state(force=True)}
     except Exception as e:
         return JSONResponse({"detail": f"activate failed: {e}"},
                             status_code=502)
+
+
+def _promo_set_restriction(promo_id, min_cents):
+    """Set a promotion code's minimum-amount floor and read it back.
+    Returns the verified floor in cents, or raises. A floor of 0 is
+    the cleared state (no effective minimum)."""
+    _stripe_post(f"promotion_codes/{promo_id}", {
+        "restrictions[minimum_amount]": str(int(min_cents)),
+        "restrictions[currency]": "usd"})
+    got = _stripe_get(f"promotion_codes/{promo_id}")
+    floor = ((got.get("restrictions") or {}).get("minimum_amount")
+             or 0)
+    if int(floor) != int(min_cents):
+        raise RuntimeError(
+            f"restriction readback mismatch: wanted {min_cents}, "
+            f"Stripe shows {floor}")
+    return int(floor)
+
+
+@app.post("/promo/tiered-activate")
+def promo_tiered_activate(payload: dict, key: str = ""):
+    """Keyed: launch the tiered flash (25/30/40/50 by plan). Sets
+    each tier code's minimum-amount floor FIRST and verifies the
+    readback before switching anything on; if Stripe will not hold
+    a floor, everything tiered is switched back off and the call
+    fails - a weaker lock is never improvised."""
+    if not _key_ok(key):
+        return JSONResponse({"detail": "not found"}, status_code=404)
+    if not STRIPE_SECRET_KEY:
+        return JSONResponse({"detail": "stripe key not configured"},
+                            status_code=500)
+    ends_at = payload.get("ends_at")
+    if not ends_at:
+        return JSONResponse({"detail": "ends_at required"},
+                            status_code=400)
+    try:
+        promos = {}
+        for pct, code_str in PROMO_CODES.items():
+            promo = _promo_find_code(code_str)
+            if not promo:
+                return JSONResponse(
+                    {"detail": f"promo code {code_str} missing - "
+                               f"run /promo/setup first"},
+                    status_code=409)
+            promos[pct] = promo
+        floors = {}
+        try:
+            for pct, floor in TIERED_MIN_CENTS.items():
+                floors[PROMO_CODES[pct]] = _promo_set_restriction(
+                    promos[pct]["id"], floor)
+        except Exception as e:
+            for pct in TIERED_MIN_CENTS:
+                try:
+                    _stripe_post(
+                        f"promotion_codes/{promos[pct]['id']}",
+                        {"active": "false",
+                         "metadata[sbyb_mode]": ""})
+                except Exception:
+                    pass
+            _PROMO_STATE_CACHE.update({"data": None, "ts": 0.0})
+            return JSONResponse(
+                {"detail": f"tiered floor failed, nothing "
+                           f"activated: {e}"}, status_code=502)
+        for pct, promo in promos.items():
+            if pct in TIERED_MIN_CENTS:
+                _stripe_post(f"promotion_codes/{promo['id']}", {
+                    "active": "true",
+                    "metadata[sbyb_ends_at]": str(int(ends_at)),
+                    "metadata[sbyb_mode]": "tiered"})
+            elif promo.get("active"):
+                _stripe_post(f"promotion_codes/{promo['id']}", {
+                    "active": "false", "metadata[sbyb_mode]": ""})
+        _PROMO_STATE_CACHE.update({"data": None, "ts": 0.0})
+        return {"ok": True, "floors_cents": floors,
+                "state": _promo_state(force=True)}
+    except Exception as e:
+        return JSONResponse(
+            {"detail": f"tiered activate failed: {e}"},
+            status_code=502)
+
+
+@app.post("/promo/tiered-deactivate")
+def promo_tiered_deactivate(key: str = ""):
+    """Keyed: end the tiered flash - tier codes off, mode stamp and
+    minimum-amount floors cleared so the single-code program that
+    follows is never silently blocked on cheaper plans."""
+    if not _key_ok(key):
+        return JSONResponse({"detail": "not found"}, status_code=404)
+    if not STRIPE_SECRET_KEY:
+        return JSONResponse({"detail": "stripe key not configured"},
+                            status_code=500)
+    out = {"ok": True, "cleared": {}, "errors": {}}
+    try:
+        for pct, code_str in PROMO_CODES.items():
+            promo = _promo_find_code(code_str)
+            if not promo:
+                continue
+            if pct in TIERED_MIN_CENTS:
+                _stripe_post(f"promotion_codes/{promo['id']}", {
+                    "active": "false", "metadata[sbyb_mode]": ""})
+                try:
+                    out["cleared"][code_str] = \
+                        _promo_set_restriction(promo["id"], 0)
+                except Exception as e:
+                    out["errors"][code_str] = str(e)[:200]
+            elif promo.get("active"):
+                _stripe_post(f"promotion_codes/{promo['id']}",
+                             {"active": "false"})
+        _PROMO_STATE_CACHE.update({"data": None, "ts": 0.0})
+        out["state"] = _promo_state(force=True)
+        return out
+    except Exception as e:
+        return JSONResponse(
+            {"detail": f"tiered deactivate failed: {e}", **out},
+            status_code=502)
 
 
 @app.post("/promo/deactivate")
@@ -2647,8 +2827,8 @@ def promo_deactivate(key: str = ""):
         for code_str in PROMO_CODES.values():
             promo = _promo_find_code(code_str)
             if promo and promo.get("active"):
-                _stripe_post(f"promotion_codes/{promo['id']}",
-                             {"active": "false"})
+                _stripe_post(f"promotion_codes/{promo['id']}", {
+                    "active": "false", "metadata[sbyb_mode]": ""})
         _PROMO_STATE_CACHE.update({"data": None, "ts": 0.0})
         return {"ok": True, "state": _promo_state(force=True)}
     except Exception as e:
