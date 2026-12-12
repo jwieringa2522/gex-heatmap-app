@@ -2705,7 +2705,8 @@ def _promo_set_restriction(promo_id, min_cents):
     Returns the verified floor in cents, or raises. A floor of 0 is
     the cleared state (no effective minimum)."""
     _stripe_post(f"promotion_codes/{promo_id}", {
-        "restrictions[minimum_amount]": str(int(min_cents))})
+        "restrictions[minimum_amount]": str(int(min_cents)),
+        "restrictions[minimum_amount_currency]": "usd"})
     got = _stripe_get(f"promotion_codes/{promo_id}")
     floor = ((got.get("restrictions") or {}).get("minimum_amount")
              or 0)
@@ -2751,6 +2752,7 @@ def promo_create_code(payload: dict, key: str = ""):
         floor = payload.get("minimum_amount")
         if floor:
             fields["restrictions[minimum_amount]"] = str(int(floor))
+            fields["restrictions[minimum_amount_currency]"] = "usd"
         promo = _stripe_post("promotion_codes", fields)
         return {"ok": True, "id": promo.get("id"),
                 "code": promo.get("code"),
