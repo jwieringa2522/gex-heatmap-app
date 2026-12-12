@@ -2717,6 +2717,52 @@ def _promo_set_restriction(promo_id, min_cents):
     return int(floor)
 
 
+@app.post("/promo/create-code")
+def promo_create_code(payload: dict, key: str = ""):
+    """Keyed utility: create a promotion code for an existing promo
+    percent, optionally with a minimum-amount restriction set at
+    creation (Stripe rejects restriction updates on existing codes
+    in this API version). Returns the created code or the Stripe
+    error verbatim."""
+    if not _key_ok(key):
+        return JSONResponse({"detail": "not found"}, status_code=404)
+    if not STRIPE_SECRET_KEY:
+        return JSONResponse({"detail": "stripe key not configured"},
+                            status_code=500)
+    pct = payload.get("percent")
+    code_str = (payload.get("code") or "").strip()
+    if pct not in PROMO_CODES or not code_str:
+        return JSONResponse(
+            {"detail": "percent (one of PROMO_CODES) and code "
+                       "required"}, status_code=400)
+    try:
+        coupons = _stripe_get("coupons?limit=100").get("data") or []
+        coupon = next(
+            (c for c in coupons
+             if (c.get("metadata") or {}).get("sbyb") == f"promo{pct}"
+             and c.get("valid")), None)
+        if not coupon:
+            return JSONResponse(
+                {"detail": f"coupon promo{pct} missing"},
+                status_code=409)
+        fields = {"promotion[type]": "coupon",
+                  "promotion[coupon]": coupon["id"],
+                  "code": code_str, "active": "false",
+                  "metadata[sbyb]": f"promo{pct}"}
+        floor = payload.get("minimum_amount")
+        if floor:
+            fields["restrictions[minimum_amount]"] = str(int(floor))
+            fields["restrictions[currency]"] = "usd"
+        promo = _stripe_post("promotion_codes", fields)
+        return {"ok": True, "id": promo.get("id"),
+                "code": promo.get("code"),
+                "active": promo.get("active"),
+                "restrictions": promo.get("restrictions")}
+    except Exception as e:
+        return JSONResponse({"detail": f"create-code failed: {e}"},
+                            status_code=502)
+
+
 @app.post("/promo/tiered-activate")
 def promo_tiered_activate(payload: dict, key: str = ""):
     """Keyed: launch the tiered flash (25/30/40/50 by plan). Sets
