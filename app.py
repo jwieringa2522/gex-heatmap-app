@@ -2865,7 +2865,20 @@ def promo_verify_checkout(payload: dict, key: str = ""):
             return {"ok": False, "plan": plan, "code": code_str,
                     "floor_cents": int(_promo_floor(promo)),
                     "error": str(e)[:300]}
+        price = _stripe_get(
+            f"prices/{PROMO_PLANS[plan]['price_id']}")
+        link_items = _stripe_get(
+            f"payment_links/{PROMO_PLANS[plan]['link_id']}"
+            f"/line_items?limit=5").get("data") or []
         out = {"ok": True, "plan": plan, "code": code_str,
+               "price_unit_amount": price.get("unit_amount"),
+               "price_currency": price.get("currency"),
+               "link_line_items": [
+                   {"price": (li.get("price") or {}).get("id"),
+                    "unit_amount": (li.get("price") or {})
+                    .get("unit_amount"),
+                    "amount_total": li.get("amount_total")}
+                   for li in link_items],
                "floor_cents": int(_promo_floor(promo)),
                "amount_subtotal": sess.get("amount_subtotal"),
                "amount_total": sess.get("amount_total"),
