@@ -2442,9 +2442,24 @@ def _plan_for_subscription_price(sub_id):
     return None
 
 
-def _promo_find_code(code_str):
-    promos = _stripe_get("promotion_codes?limit=100").get("data") or []
-    return next((p for p in promos if p.get("code") == code_str), None)
+def _promo_all_codes():
+    return _stripe_get("promotion_codes?limit=100").get("data") or []
+
+
+def _promo_floor(promo):
+    return ((promo.get("restrictions") or {})
+            .get("minimum_amount") or 0)
+
+
+def _promo_find_code(code_str, floor=0):
+    """Find a promotion code by name AND minimum-amount floor.
+    Tiered-flash codes are floored variants (SAVE30 >= $45 etc.);
+    the single-code program uses the unrestricted variants. Stripe
+    allows duplicate code strings, so the floor is part of the
+    identity - exactly one variant per name is ever active."""
+    promos = _promo_all_codes()
+    return next((p for p in promos if p.get("code") == code_str
+                 and int(_promo_floor(p)) == int(floor)), None)
 
 
 def _promo_state(force=False):
@@ -2461,7 +2476,8 @@ def _promo_state(force=False):
     # single-code sale at the wrong percent.
     tier_live = {}
     for plan, pct in TIERED_PLAN_PCT.items():
-        promo = _promo_find_code(PROMO_CODES[pct])
+        promo = _promo_find_code(PROMO_CODES[pct],
+                                 TIERED_MIN_CENTS[pct])
         if not promo or not promo.get("active"):
             tier_live = None
             break
@@ -2660,8 +2676,10 @@ def promo_setup(key: str = ""):
 
 @app.post("/promo/activate")
 def promo_activate(payload: dict, key: str = ""):
-    """Keyed: switch one promo code on, with expires_at set to the
-    window end as a backstop, and the other code off."""
+    """Keyed: switch one promo code on (the UNRESTRICTED variant, so
+    it discounts every plan), with the window end stamped in
+    metadata as backstop, and every other code variant off -
+    including any floored tiered variants."""
     if not _key_ok(key):
         return JSONResponse({"detail": "not found"}, status_code=404)
     if not STRIPE_SECRET_KEY:
@@ -2674,18 +2692,16 @@ def promo_activate(payload: dict, key: str = ""):
             {"detail": "percent (one of PROMO_CODES) and ends_at required"},
             status_code=400)
     try:
-        for p2, code_str in PROMO_CODES.items():
-            promo = _promo_find_code(code_str)
-            if not promo:
-                return JSONResponse(
-                    {"detail": f"promo code {code_str} missing - "
-                               f"run /promo/setup first"},
-                    status_code=409)
-            if p2 == pct:
-                # A tiered flash may have left a minimum-amount
-                # floor on this code; clear it (verified) so a
-                # single-code sale discounts every plan again.
-                _promo_set_restriction(promo["id"], 0)
+        target = _promo_find_code(PROMO_CODES[pct], 0)
+        if not target:
+            return JSONResponse(
+                {"detail": f"promo code {PROMO_CODES[pct]} missing - "
+                           f"run /promo/setup first"},
+                status_code=409)
+        for promo in _promo_all_codes():
+            if promo.get("code") not in PROMO_CODES.values():
+                continue
+            if promo["id"] == target["id"]:
                 _stripe_post(f"promotion_codes/{promo['id']}", {
                     "active": "true",
                     "metadata[sbyb_ends_at]": str(int(ends_at)),
@@ -2698,23 +2714,6 @@ def promo_activate(payload: dict, key: str = ""):
     except Exception as e:
         return JSONResponse({"detail": f"activate failed: {e}"},
                             status_code=502)
-
-
-def _promo_set_restriction(promo_id, min_cents):
-    """Set a promotion code's minimum-amount floor and read it back.
-    Returns the verified floor in cents, or raises. A floor of 0 is
-    the cleared state (no effective minimum)."""
-    _stripe_post(f"promotion_codes/{promo_id}", {
-        "restrictions[minimum_amount]": str(int(min_cents)),
-        "restrictions[minimum_amount_currency]": "usd"})
-    got = _stripe_get(f"promotion_codes/{promo_id}")
-    floor = ((got.get("restrictions") or {}).get("minimum_amount")
-             or 0)
-    if int(floor) != int(min_cents):
-        raise RuntimeError(
-            f"restriction readback mismatch: wanted {min_cents}, "
-            f"Stripe shows {floor}")
-    return int(floor)
 
 
 @app.post("/promo/create-code")
@@ -2765,11 +2764,15 @@ def promo_create_code(payload: dict, key: str = ""):
 
 @app.post("/promo/tiered-activate")
 def promo_tiered_activate(payload: dict, key: str = ""):
-    """Keyed: launch the tiered flash (25/30/40/50 by plan). Sets
-    each tier code's minimum-amount floor FIRST and verifies the
-    readback before switching anything on; if Stripe will not hold
-    a floor, everything tiered is switched back off and the call
-    fails - a weaker lock is never improvised."""
+    """Keyed: launch the tiered flash (25/30/40/50 by plan).
+    Restrictions are immutable after creation in this Stripe API
+    version, so the tier codes are floored VARIANTS of SAVE30/40/50
+    (created here if missing, floor verified on readback) plus the
+    unrestricted SAVE25. Every other promo code - including the
+    unrestricted SAVE30/40/50 - is switched off, so exactly one
+    variant per name is active and a prefilled code can only ever
+    resolve to the floored one. If a floor cannot be created and
+    verified, nothing is activated."""
     if not _key_ok(key):
         return JSONResponse({"detail": "not found"}, status_code=404)
     if not STRIPE_SECRET_KEY:
@@ -2780,35 +2783,30 @@ def promo_tiered_activate(payload: dict, key: str = ""):
         return JSONResponse({"detail": "ends_at required"},
                             status_code=400)
     try:
-        promos = {}
-        for pct, code_str in PROMO_CODES.items():
-            promo = _promo_find_code(code_str)
-            if not promo:
+        tier = {}
+        for pct, floor in TIERED_MIN_CENTS.items():
+            promo = _promo_find_code(PROMO_CODES[pct], floor)
+            if not promo and floor:
+                made = promo_create_code(
+                    {"percent": pct, "code": PROMO_CODES[pct],
+                     "minimum_amount": floor}, key=key)
+                if isinstance(made, JSONResponse):
+                    return JSONResponse(
+                        {"detail": "tiered floor creation failed, "
+                                   "nothing activated"},
+                        status_code=502)
+                promo = _promo_find_code(PROMO_CODES[pct], floor)
+            if not promo or int(_promo_floor(promo)) != int(floor):
                 return JSONResponse(
-                    {"detail": f"promo code {code_str} missing - "
-                               f"run /promo/setup first"},
-                    status_code=409)
-            promos[pct] = promo
-        floors = {}
-        try:
-            for pct, floor in TIERED_MIN_CENTS.items():
-                floors[PROMO_CODES[pct]] = _promo_set_restriction(
-                    promos[pct]["id"], floor)
-        except Exception as e:
-            for pct in TIERED_MIN_CENTS:
-                try:
-                    _stripe_post(
-                        f"promotion_codes/{promos[pct]['id']}",
-                        {"active": "false",
-                         "metadata[sbyb_mode]": ""})
-                except Exception:
-                    pass
-            _PROMO_STATE_CACHE.update({"data": None, "ts": 0.0})
-            return JSONResponse(
-                {"detail": f"tiered floor failed, nothing "
-                           f"activated: {e}"}, status_code=502)
-        for pct, promo in promos.items():
-            if pct in TIERED_MIN_CENTS:
+                    {"detail": f"floored {PROMO_CODES[pct]} "
+                               f"(>={floor}) unavailable, nothing "
+                               f"activated"}, status_code=502)
+            tier[pct] = promo
+        tier_ids = {p["id"] for p in tier.values()}
+        for promo in _promo_all_codes():
+            if promo.get("code") not in PROMO_CODES.values():
+                continue
+            if promo["id"] in tier_ids:
                 _stripe_post(f"promotion_codes/{promo['id']}", {
                     "active": "true",
                     "metadata[sbyb_ends_at]": str(int(ends_at)),
@@ -2817,7 +2815,9 @@ def promo_tiered_activate(payload: dict, key: str = ""):
                 _stripe_post(f"promotion_codes/{promo['id']}", {
                     "active": "false", "metadata[sbyb_mode]": ""})
         _PROMO_STATE_CACHE.update({"data": None, "ts": 0.0})
-        return {"ok": True, "floors_cents": floors,
+        return {"ok": True,
+                "floors_cents": {PROMO_CODES[p]: f for p, f in
+                                 TIERED_MIN_CENTS.items()},
                 "state": _promo_state(force=True)}
     except Exception as e:
         return JSONResponse(
@@ -2827,37 +2827,27 @@ def promo_tiered_activate(payload: dict, key: str = ""):
 
 @app.post("/promo/tiered-deactivate")
 def promo_tiered_deactivate(key: str = ""):
-    """Keyed: end the tiered flash - tier codes off, mode stamp and
-    minimum-amount floors cleared so the single-code program that
-    follows is never silently blocked on cheaper plans."""
+    """Keyed: end the tiered flash - every promo code variant off,
+    mode stamps cleared. Floors stay on the tier variants (they are
+    immutable and those variants are tier-only); the unrestricted
+    variants remain for the single-code program."""
     if not _key_ok(key):
         return JSONResponse({"detail": "not found"}, status_code=404)
     if not STRIPE_SECRET_KEY:
         return JSONResponse({"detail": "stripe key not configured"},
                             status_code=500)
-    out = {"ok": True, "cleared": {}, "errors": {}}
     try:
-        for pct, code_str in PROMO_CODES.items():
-            promo = _promo_find_code(code_str)
-            if not promo:
+        for promo in _promo_all_codes():
+            if promo.get("code") not in PROMO_CODES.values():
                 continue
-            if pct in TIERED_MIN_CENTS:
+            if promo.get("active"):
                 _stripe_post(f"promotion_codes/{promo['id']}", {
                     "active": "false", "metadata[sbyb_mode]": ""})
-                try:
-                    out["cleared"][code_str] = \
-                        _promo_set_restriction(promo["id"], 0)
-                except Exception as e:
-                    out["errors"][code_str] = str(e)[:200]
-            elif promo.get("active"):
-                _stripe_post(f"promotion_codes/{promo['id']}",
-                             {"active": "false"})
         _PROMO_STATE_CACHE.update({"data": None, "ts": 0.0})
-        out["state"] = _promo_state(force=True)
-        return out
+        return {"ok": True, "state": _promo_state(force=True)}
     except Exception as e:
         return JSONResponse(
-            {"detail": f"tiered deactivate failed: {e}", **out},
+            {"detail": f"tiered deactivate failed: {e}"},
             status_code=502)
 
 
@@ -2870,9 +2860,10 @@ def promo_deactivate(key: str = ""):
         return JSONResponse({"detail": "stripe key not configured"},
                             status_code=500)
     try:
-        for code_str in PROMO_CODES.values():
-            promo = _promo_find_code(code_str)
-            if promo and promo.get("active"):
+        for promo in _promo_all_codes():
+            if promo.get("code") not in PROMO_CODES.values():
+                continue
+            if promo.get("active"):
                 _stripe_post(f"promotion_codes/{promo['id']}", {
                     "active": "false", "metadata[sbyb_mode]": ""})
         _PROMO_STATE_CACHE.update({"data": None, "ts": 0.0})
