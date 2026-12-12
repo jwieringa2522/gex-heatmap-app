@@ -2394,7 +2394,7 @@ TIERED_BANNER = ("FLASH SALE: 25-50% OFF. The longer you commit, "
 PROMO_PLANS = {
     "monthly": {
         "link_id": "plink_1UWiKEAK6giYlerxHKeQ984B",
-        "price_id": "price_1UWiGQAK6giYlerxdra2TD2c",
+        "price_id": "price_1UWo3AAK6giYlerxRkrK2dqN",
         "url": "https://buy.stripe.com/00wdR86YK3Qn9nWaxBcs800"},
     "quarterly": {
         "link_id": "plink_1UWiLDAK6giYlerxmsrkVKwR",
@@ -2411,7 +2411,7 @@ PROMO_PLANS = {
 }
 _PROMO_STATE_CACHE = {"data": None, "ts": 0.0}
 
-_PRICE_PLAN = {}
+_PRICE_PLAN = {"price_1UWiGQAK6giYlerxdra2TD2c": "Monthly"}
 for _pname, _p in PROMO_PLANS.items():
     _PRICE_PLAN[_p["price_id"]] = {
         "monthly": "Monthly", "quarterly": "Quarterly",
