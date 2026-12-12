@@ -2825,6 +2825,65 @@ def promo_tiered_activate(payload: dict, key: str = ""):
             status_code=502)
 
 
+@app.post("/promo/verify-checkout")
+def promo_verify_checkout(payload: dict, key: str = ""):
+    """Keyed verification: create a Stripe Checkout Session for a
+    plan price with a named ACTIVE promotion code applied, report
+    the totals, then expire the session immediately. No purchase,
+    no customer. Used to prove tiered-flash prices and that floored
+    codes are rejected on cheaper plans."""
+    if not _key_ok(key):
+        return JSONResponse({"detail": "not found"}, status_code=404)
+    if not STRIPE_SECRET_KEY:
+        return JSONResponse({"detail": "stripe key not configured"},
+                            status_code=500)
+    plan = payload.get("plan")
+    code_str = (payload.get("code") or "").strip()
+    if plan not in PROMO_PLANS or not code_str:
+        return JSONResponse({"detail": "plan and code required"},
+                            status_code=400)
+    try:
+        promo = next((p for p in _promo_all_codes()
+                      if p.get("code") == code_str
+                      and p.get("active")), None)
+        if not promo:
+            return {"ok": False, "plan": plan, "code": code_str,
+                    "error": "no active code with that name"}
+        mode = "payment" if plan == "lifetime" else "subscription"
+        fields = {
+            "mode": mode,
+            "line_items[0][price]": PROMO_PLANS[plan]["price_id"],
+            "line_items[0][quantity]": "1",
+            "discounts[0][promotion_code]": promo["id"],
+            "success_url": "https://spybeforeyoubuytrading.com/",
+            "cancel_url": "https://spybeforeyoubuytrading.com/",
+            "metadata[sbyb]": "promo-verify",
+        }
+        try:
+            sess = _stripe_post("checkout/sessions", fields)
+        except Exception as e:
+            return {"ok": False, "plan": plan, "code": code_str,
+                    "floor_cents": int(_promo_floor(promo)),
+                    "error": str(e)[:300]}
+        out = {"ok": True, "plan": plan, "code": code_str,
+               "floor_cents": int(_promo_floor(promo)),
+               "amount_subtotal": sess.get("amount_subtotal"),
+               "amount_total": sess.get("amount_total"),
+               "amount_discount": ((sess.get("total_details")
+                                    or {}).get("amount_discount"))}
+        try:
+            _stripe_post(f"checkout/sessions/{sess['id']}/expire", {})
+            out["expired"] = True
+        except Exception as e:
+            out["expired"] = False
+            out["expire_error"] = str(e)[:200]
+        return out
+    except Exception as e:
+        return JSONResponse(
+            {"detail": f"verify-checkout failed: {e}"},
+            status_code=502)
+
+
 @app.post("/promo/tiered-deactivate")
 def promo_tiered_deactivate(key: str = ""):
     """Keyed: end the tiered flash - every promo code variant off,
