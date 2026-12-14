@@ -187,6 +187,15 @@ def render(d, png_path):
         else:
             bg, fg = PANEL, WHITE
         rect(0, cy, bg)
+        if tag and i == spot_i:
+            # Price's nearest strike is a wall row, so the white spot
+            # label cannot show - the wall tint wins. Mark the row
+            # with a white bar on the label cell's left edge instead,
+            # so the spot marker never silently disappears exactly
+            # when price is sitting on a wall.
+            ax.add_patch(Rectangle((tx0, ty1 - (cy + 1) * chgt),
+                                   0.0025, chgt, facecolor=WHITE,
+                                   edgecolor="none", zorder=5))
         sx = tx0 + 0.04 * lab_w
         tnum = ax.text(sx, ty1 - (cy + 0.5) * chgt, f"{s:g}", color=fg,
                        fontsize=9, weight=700, va="center", ha="left")
@@ -289,12 +298,21 @@ def render(d, png_path):
                      f"and price often gets pulled toward it")
     if flip_tag_drawn:
         _leg2.append("Teal FLIP tag: gamma flip")
+    # Spot legend must match the marker actually drawn: a white label
+    # normally, but a white bar on the wall label when price's nearest
+    # strike is a wall row (the wall tint takes the label cell).
+    _spot_strike = strikes[spot_i] if strikes else None
+    if _spot_strike is not None and _spot_strike in (cw[0], pw[0]):
+        # kept short: the legend line is already full width
+        _spot_leg = "White bar: nearest strike to price"
+    else:
+        _spot_leg = "White strike label: the current price"
     _legend = [
         "Green = positive (call) gamma exposure  \u00b7  "
         "Red = negative (put) gamma exposure  \u00b7  "
         "Blue = bullish level  \u00b7  Yellow = bearish level  \u00b7  "
         f"Top {len(strikes)} strikes by gamma shown  \u00b7  "
-        "White strike label: the current price",
+        + _spot_leg,
     ]
     if _leg2:
         _legend.append("  \u00b7  ".join(_leg2))

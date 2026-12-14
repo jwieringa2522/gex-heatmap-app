@@ -583,7 +583,7 @@ def page_extras(d):
             where = "above the price"
         else:
             where = "below the price"
-        pct_txt = f"{pct:.1f}" if pct >= 0.1 else "<0.1"
+        pct_txt = f"{pct:.1f}" if pct >= 0.1 else "&lt;0.1"
         return (f"<b class=\"{cls}\">${strike:g}</b> {name} wall is "
                 f"${dd:,.2f} away ({pct_txt}%) - {where}")
 
@@ -605,6 +605,18 @@ def page_extras(d):
                 room = (f"That leaves ${width:,.2f} of room between "
                         f"the walls ({wpct:.1f}%) - price is not "
                         f"boxed in")
+        elif spot < lo and lo - spot <= spot * 0.005:
+            # Right at the lower wall (the distance line's own 0.5%
+            # tolerance): "under both walls, nothing underneath"
+            # would contradict the "right at the price" line above
+            # when price is a cent under the wall.
+            room = (f"Price is right at the lower wall, with "
+                    f"${width:,.2f} of room up to the ${hi:g} wall "
+                    f"({wpct:.1f}%)")
+        elif spot > hi and spot - hi <= spot * 0.005:
+            room = (f"Price is right at the upper wall, with "
+                    f"${width:,.2f} of room down to the ${lo:g} wall "
+                    f"({wpct:.1f}%)")
         elif spot < lo:
             room = ("Price sits under both walls - every big pile is "
                     "overhead, nothing underneath it")
