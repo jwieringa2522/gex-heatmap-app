@@ -1795,11 +1795,12 @@ _JUNK_NOTE = (
 
 
 def _access_steps(tv_note=""):
-    """The two simple steps every full-plan buyer follows - email
-    first (that path survives a lost tab), TradingView second. Copy
-    tightened to Justin's wording Nov 1 2026."""
+    """The three simple steps every full-plan buyer follows - email
+    first (that path survives a lost tab), TradingView second, GEX
+    app third. Copy tightened to Justin's wording Nov 1 2026; step 3
+    added Dec 22, 2026."""
     return (
-        "<p>Your payment worked. Two quick steps and you have "
+        "<p>Your payment worked. Three quick steps and you have "
         "everything:</p>"
         "<ol class=\"steps\">"
         "<li><b>Join the Telegram channel.</b> Your private link is in "
@@ -1811,7 +1812,13 @@ def _access_steps(tv_note=""):
         "free one at tradingview.com first, then come back and enter "
         "it the same way. Your indicators are switched on by hand, "
         "so they can take up to 24 hours to appear under "
-        "Invite-only scripts.</li></ol>"
+        "Invite-only scripts.</li>"
+        "<li><b>Put the GEX app on your phone.</b> Access is "
+        "granted through your Telegram account, so join the channel "
+        "in step 1 first - that unlocks your app login. Then follow "
+        "the iPhone / Samsung steps "
+        "<a href=\"https://spybeforeyoubuytrading.com/gex-heatmap/"
+        "#gex-app-install\">here</a>.</li></ol>"
         f"{tv_note}"
         '<a class="btn" href="/tradingview">'
         "ENTER MY TRADINGVIEW USERNAME</a>"
@@ -2393,9 +2400,9 @@ TIERED_BANNER = ("FLASH SALE: 25-50% OFF. The longer you commit, "
                  "Ends tonight.")
 PROMO_PLANS = {
     "monthly": {
-        "link_id": "plink_1UWiKEAK6giYlerxHKeQ984B",
+        "link_id": "plink_1UpTffAK6giYlerxsmm4RrdI",
         "price_id": "price_1UWo3AAK6giYlerxRkrK2dqN",
-        "url": "https://buy.stripe.com/00wdR86YK3Qn9nWaxBcs800"},
+        "url": "https://buy.stripe.com/5kQ6oGerc2Mj57GgVZcs809"},
     "quarterly": {
         "link_id": "plink_1UWiLDAK6giYlerxmsrkVKwR",
         "price_id": "price_1UWiGQAK6giYlerxF8hY4i74",
@@ -4487,6 +4494,9 @@ If not, tap this link and enter it now: {GATE_BASE}/tradingview
 No TradingView account yet? Make a free one at tradingview.com first, then enter your username at the same link.
 
 They show up in TradingView under Indicators, then Invite-only scripts. I switch them on by hand, so they can take up to 24 hours to appear. If they are not there after 24 hours, reply to this email and I will sort it.
+
+Step 3 - Put the GEX app on your phone
+Access is granted through your Telegram account, so join the channel in Step 1 first - that unlocks your app login. Then follow the iPhone / Samsung steps here: https://spybeforeyoubuytrading.com/gex-heatmap/#gex-app-install
 
 Questions? Reply to this email or write to {SUPPORT_EMAIL} and I will get you sorted.
 
