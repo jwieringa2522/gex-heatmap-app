@@ -1,9 +1,10 @@
 # SPY BEFORE YOU BUY - TERMS AND CONDITIONS OF ACCESS
 
-**Version 2 - October 24, 2026.**
+**Version 3 - December 23, 2026.**
 
 These Terms and Conditions govern your access to the private Spy Before You
-Buy Telegram channel. Access is conditional on your acceptance of every term
+Buy member channels (Telegram and Discord). Access is conditional on your
+acceptance of every term
 below. Please read this entire document carefully. By clicking "Yes, I fully
 understand and agree," you confirm that you have read, understood, and
 accepted all of these terms and conditions, and you agree to be bound by
@@ -15,7 +16,8 @@ own risk.
 
 ## 1. EDUCATIONAL AND INFORMATIONAL PURPOSES ONLY
 
-Everything shared in the Spy Before You Buy Telegram channel - including but
+Everything shared in the Spy Before You Buy member channels (Telegram and
+Discord) - including but
 not limited to gamma levels, GEX heatmaps, expected-move ranges, options flow
 alerts, indicator signals, watchlists, commentary, charts, screenshots, trade
 ideas, and market opinions (collectively, "the Content") - is provided for
@@ -182,14 +184,11 @@ or redistribution of Content is at the Operator's sole discretion. Sharing,
 reselling, screenshotting for distribution, or otherwise redistributing the
 Content or your access link will result in immediate removal without refund.
 
-For subscriptions purchased through the Spy Before You Buy website: the
-Monthly plan starts with a 3-day free trial, and a payment card is required
-to start it; cancel during the trial and you pay nothing. The free trial is
-one per person, ever - if you have used a free trial before, a new Monthly
-subscription starts as a paid subscription right away. All sales are
-final once a payment has been charged - there are no refunds on any
-plan, including renewals and Lifetime. Cancelling stops future
-charges; access continues to the end of the paid or trial period.
+For subscriptions purchased through the Spy Before You Buy website: there
+is no free trial on any plan - every plan is charged at checkout. All sales
+are final once a payment has been charged - there are no refunds on any
+plan, including renewals and Lifetime. Cancelling stops future charges;
+access continues to the end of the paid period.
 
 ## 16. FORWARD-LOOKING STATEMENTS
 

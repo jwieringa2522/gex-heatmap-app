@@ -727,6 +727,51 @@ def agree_accept(code: str, request: Request):
     return RedirectResponse(f"https://t.me/+{code}", status_code=302)
 
 
+# ---------- subscriber disclaimer gate (Discord) ----------
+# Parallel to /agree above, for the Discord server: the link is
+# /agree-discord/<discord-invite-code>. Same disclaimer page and logging;
+# clicking agree records the code as "dc:<code>" in the same agreements
+# table, then redirects to https://discord.gg/<code>. The page is derived
+# from AGREE_PAGE by string replacement so styling stays identical - only
+# the form action and the do-not-enter line differ.
+AGREE_PAGE_DISCORD = AGREE_PAGE.replace(
+    'action="/agree/__CODE__/accept"',
+    'action="/agree-discord/__CODE__/accept"').replace(
+    "If you do not agree, close this page and do not enter the channel.",
+    "If you do not agree, close this page and do not enter the server.")
+
+
+@app.get("/agree-discord/{code}", response_class=HTMLResponse)
+def agree_discord_page(code: str):
+    if not CODE_RE.match(code):
+        return HTMLResponse("Invalid link.", status_code=404)
+    try:
+        with open(DISC_PATH) as f:
+            body = _md_to_html(f.read())
+    except OSError:
+        return HTMLResponse("Terms unavailable - contact the owner.", status_code=500)
+    return AGREE_PAGE_DISCORD.replace("__BODY__", body).replace("__CODE__", code)
+
+
+@app.post("/agree-discord/{code}/accept")
+def agree_discord_accept(code: str, request: Request):
+    if not CODE_RE.match(code):
+        return JSONResponse({"detail": "bad link"}, status_code=404)
+    ip = (request.headers.get("x-forwarded-for", "").split(",")[0].strip()
+          or (request.client.host if request.client else ""))
+    con = _db()
+    try:
+        con.execute("""CREATE TABLE IF NOT EXISTS agreements
+                       (code TEXT, ts REAL, ip TEXT, ua TEXT)""")
+        con.execute(
+            "INSERT INTO agreements (code, ts, ip, ua) VALUES (?,?,?,?)",
+            ("dc:" + code, time.time(), ip, request.headers.get("user-agent", "")[:300]))
+        con.commit()
+    finally:
+        con.close()
+    return RedirectResponse(f"https://discord.gg/{code}", status_code=302)
+
+
 # ---------- routes ----------
 # ---------- installable app (PWA): manifest, service worker, icons ------
 # Public on purpose: browsers fetch these before login and they carry no
