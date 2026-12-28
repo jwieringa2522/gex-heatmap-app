@@ -40,6 +40,31 @@ BOT_TOKEN = os.environ.get("TELEGRAM_BOT_TOKEN", "")
 BOT_USERNAME = "Gamma_brief_bot"
 CHANNEL_ID = "-1003603174198"
 PUBLIC_URL = os.environ.get("PUBLIC_URL", "").rstrip("/")
+
+# ---------- discord sign-in (Dec 28 2026) ----------
+# Third login path alongside Telegram and email, added at Justin's
+# order so a Discord member gets in with one click: Sign in with
+# Discord (OAuth2, scopes identify + guilds.members.read) -> the
+# app reads the member's own server member record with the user's
+# OAuth token and checks the role -> access roles below get a
+# session. No bot token lives in this app: the member record comes
+# from the user's own grant. Purely additive: Telegram and email
+# login are untouched, and a Discord session re-checks the role
+# the same way Telegram sessions re-check channel membership, so
+# a removed or cancelled member is locked out within minutes.
+# Indicators Only does NOT include GEX, so that role alone never
+# grants access.
+DISCORD_CLIENT_ID = os.environ.get("DISCORD_CLIENT_ID", "")
+DISCORD_CLIENT_SECRET = os.environ.get("DISCORD_CLIENT_SECRET", "")
+DISCORD_GUILD_ID = os.environ.get(
+    "DISCORD_GUILD_ID", "1584789632233644096")
+DISCORD_ACCESS_ROLES = {
+    "1585472407488041031",   # Member
+    "1585487898872913950",   # X Subscriber
+    "1585472871223009320",   # Moderator
+    "1585473010939207821",   # Admin
+    "1585473281929121852",   # Owner
+}
 SESSION_SECRET = os.environ.get("SESSION_SECRET", "dev-only-change-me")
 
 WEEKLY_LIMIT = 100
@@ -129,6 +154,17 @@ def session_user(request: Request) -> dict | None:
         if not is_channel_member(int(u["tg_id"])):
             return None
         return u
+    # Discord sign-in session (Dec 28 2026): re-check the server
+    # role the way Telegram sessions re-check channel membership -
+    # once the role is gone, the session stops working.
+    discord_id = str(u.get("discord_id") or "")
+    if discord_id:
+        if not _discord_session_live(u):
+            return None
+        return {"tg_id": _discord_pseudo_id(discord_id),
+                "username": u.get("username", ""),
+                "first_name": u.get("first_name", ""),
+                "discord_id": discord_id, "via": "discord"}
     # Email sign-in session (Dec 2 2026): re-check the subscription
     # the way Telegram sessions re-check channel membership - once
     # the sub lapses, the session stops working.
@@ -144,7 +180,7 @@ def need_user(request: Request):
     u = session_user(request)
     if not u:
         return None, JSONResponse(
-            {"detail": "Log in with Telegram (channel members) or with your subscription email to use this tool."},
+            {"detail": "Log in with Telegram (channel members), with Discord (server members), or with your subscription email to use this tool."},
             status_code=403)
     return u, None
 
@@ -362,8 +398,9 @@ LOGIN_PAGE = """<!DOCTYPE html>
   <div class="tag">WAIT. CONFIRM. EXECUTE.</div>
   <div class="card">
     <h2 style="margin-top:0;">Members-only GEX Heatmaps</h2>
-    <p>This tool is for Spy Before You Buy channel members.<br>Log in with Telegram to check your membership.</p>
+    <p>This tool is for Spy Before You Buy members.<br>Log in to check your membership.</p>
     __WIDGET__
+    __DISCORD__
     <div style="margin:26px 0 6px;color:#555;font-size:13px;">- or -</div>
     <p>No Telegram? If you subscribed on the website, sign in with your subscription email instead:</p>
     <form method="post" action="/api/email-login" style="margin-top:10px;">
@@ -598,7 +635,19 @@ def login_page() -> str:
     else:
         widget = ('<p style="color:#f87171">Login not configured yet - '
                   'the site owner needs to set PUBLIC_URL and TELEGRAM_BOT_TOKEN.</p>')
-    return LOGIN_PAGE.replace("__WIDGET__", widget)
+    if DISCORD_CLIENT_ID:
+        discord_btn = (
+            '<div style="margin:26px 0 6px;color:#555;font-size:13px;">'
+            '- or -</div>'
+            '<p>In the Discord server? Sign in with Discord instead:</p>'
+            '<a href="/auth/discord" style="display:block;margin-top:10px;'
+            'padding:12px;border-radius:8px;background:#5865F2;color:#fff;'
+            'font-size:15px;font-weight:600;text-decoration:none;">'
+            'Sign in with Discord</a>')
+    else:
+        discord_btn = ""
+    return LOGIN_PAGE.replace("__WIDGET__", widget).replace(
+        "__DISCORD__", discord_btn)
 
 
 # ---------- subscriber disclaimer gate ----------
@@ -903,6 +952,160 @@ def tg_auth(request: Request):
 def logout():
     resp = RedirectResponse("/", status_code=302)
     resp.delete_cookie("sbyb_session")
+    return resp
+
+
+# ---------- discord sign-in (OAuth2, Dec 28 2026) ----------
+# One-click path for Discord members, alongside Telegram and email
+# (Justin's order, Dec 28 2026). The member clicks "Sign in with
+# Discord", authorizes once, and lands back here; the app checks
+# their role in the SpyBeforeYouBuy server from their own OAuth
+# grant and only then sets the same 30-day sbyb_session cookie the
+# other logins set, carrying the Discord identity. Sessions
+# re-check the role via session_user -> _discord_session_live.
+
+
+_DISCORD_UA = {"User-Agent": "DiscordBot (https://"
+               "spybeforeyoubuytrading.com, 1.0)"}
+
+
+def _discord_user_get(path: str, access: str) -> dict | None:
+    """GET a Discord API path with the member's own OAuth token.
+    None on any failure (including 404 = not a server member)."""
+    if not access:
+        return None
+    req = urllib.request.Request(
+        f"https://discord.com/api/v10{path}",
+        headers={"Authorization": f"Bearer {access}", **_DISCORD_UA})
+    try:
+        return json.loads(urllib.request.urlopen(req, timeout=15).read())
+    except Exception:
+        return None
+
+
+def _discord_roles_ok(member: dict | None) -> bool:
+    if not member:
+        return False
+    roles = set(member.get("roles") or [])
+    return bool(roles & DISCORD_ACCESS_ROLES)
+
+
+_discord_member_cache: dict[str, tuple[bool, float]] = {}
+
+
+def _discord_session_live(u: dict) -> bool:
+    """Role re-check for Discord sessions, mirroring the Telegram
+    and email liveness checks: cached for MEMBER_TTL, then the
+    member record is re-read with the session's OAuth token. The
+    token lives about a week; once it expires the member signs in
+    again (one click). Fail closed, keeping the last known answer
+    on API failure when there is one."""
+    discord_id = str(u.get("discord_id") or "")
+    now = time.time()
+    hit = _discord_member_cache.get(discord_id)
+    if hit and now - hit[1] < MEMBER_TTL:
+        return hit[0]
+    access = str(u.get("dc_access") or "")
+    if not access or float(u.get("dc_exp") or 0) < now + 60:
+        if hit:
+            return hit[0]
+        return False
+    member = _discord_user_get(
+        f"/users/@me/guilds/{DISCORD_GUILD_ID}/member", access)
+    if member is None:
+        if hit:
+            return hit[0]
+        ok = False
+    else:
+        ok = _discord_roles_ok(member)
+    _discord_member_cache[discord_id] = (ok, now)
+    return ok
+
+
+def _discord_pseudo_id(discord_id: str) -> int:
+    """Stable negative stand-in tg_id for a Discord identity, so
+    quota and build tracking (keyed on tg_id) work unchanged and
+    can never collide with a real Telegram user id (positive) or
+    an email pseudo id (different hash input)."""
+    h = hashlib.sha256(
+        f"discord:{discord_id}".encode()).hexdigest()
+    return -(int(h[:12], 16) % 900_000_000_000 + 1)
+
+
+def _discord_deny(msg: str) -> HTMLResponse:
+    return HTMLResponse(
+        "<body style='background:#000;color:#fff;font-family:sans-serif;"
+        "text-align:center;padding:60px'>"
+        f"<h2>{msg}</h2>"
+        "<p>Access comes with a SpyBeforeYouBuy membership. If you "
+        "just joined, make sure you finished the join steps in the "
+        "server, then sign in again.</p></body>",
+        status_code=403)
+
+
+@app.get("/auth/discord")
+def discord_login(request: Request):
+    if not (DISCORD_CLIENT_ID and DISCORD_CLIENT_SECRET and PUBLIC_URL):
+        return _discord_deny("Discord sign-in is not switched on yet.")
+    state = secrets.token_urlsafe(24)
+    q = urllib.parse.urlencode({
+        "client_id": DISCORD_CLIENT_ID,
+        "redirect_uri": f"{PUBLIC_URL}/auth/discord/callback",
+        "response_type": "code",
+        "scope": "identify guilds.members.read",
+        "state": state,
+    })
+    resp = RedirectResponse(
+        f"https://discord.com/oauth2/authorize?{q}", status_code=302)
+    resp.set_cookie("sbyb_dc_state", state, httponly=True,
+                    samesite="lax", max_age=600,
+                    secure=PUBLIC_URL.startswith("https://"))
+    return resp
+
+
+@app.get("/auth/discord/callback")
+def discord_callback(request: Request, code: str = "",
+                     state: str = ""):
+    saved = request.cookies.get("sbyb_dc_state", "")
+    if not code or not saved or not hmac.compare_digest(saved, state):
+        return _discord_deny("Discord sign-in failed. Try again.")
+    data = urllib.parse.urlencode({
+        "client_id": DISCORD_CLIENT_ID,
+        "client_secret": DISCORD_CLIENT_SECRET,
+        "grant_type": "authorization_code",
+        "code": code,
+        "redirect_uri": f"{PUBLIC_URL}/auth/discord/callback",
+    }).encode()
+    req = urllib.request.Request(
+        "https://discord.com/api/oauth2/token", data=data,
+        headers={"Content-Type": "application/x-www-form-urlencoded",
+                 **_DISCORD_UA})
+    try:
+        tok = json.loads(urllib.request.urlopen(req, timeout=15).read())
+        access = tok["access_token"]
+        expires = time.time() + float(tok.get("expires_in", 604800))
+    except Exception:
+        return _discord_deny("Discord sign-in failed. Try again.")
+    me = _discord_user_get("/users/@me", access)
+    if not me:
+        return _discord_deny("Discord sign-in failed. Try again.")
+    discord_id = str(me["id"])
+    member = _discord_user_get(
+        f"/users/@me/guilds/{DISCORD_GUILD_ID}/member", access)
+    if not _discord_roles_ok(member):
+        return _discord_deny(
+            "This tool is for SpyBeforeYouBuy Discord members.")
+    _discord_member_cache[discord_id] = (True, time.time())
+    sess = signer.dumps({
+        "discord_id": discord_id,
+        "username": me.get("username", ""),
+        "first_name": me.get("global_name") or me.get("username", ""),
+        "dc_access": access, "dc_exp": expires})
+    resp = RedirectResponse("/", status_code=302)
+    resp.set_cookie("sbyb_session", sess, httponly=True,
+                    samesite="lax", max_age=30 * 24 * 3600,
+                    secure=PUBLIC_URL.startswith("https://"))
+    resp.delete_cookie("sbyb_dc_state")
     return resp
 
 
