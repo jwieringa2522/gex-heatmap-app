@@ -823,6 +823,154 @@ def agree_discord_accept(code: str, request: Request):
     return RedirectResponse(f"https://discord.gg/{code}", status_code=302, headers=NO_STORE)
 
 
+# ---------- subscriber Discord claim page ----------
+# The paid member's personal claim link: /discord-claim/<code>, where
+# <code> is the same personal code as their Telegram invite / agree
+# link (it is in their welcome email). The page shows the same
+# disclaimer as the other gates; agreeing AND entering the Discord
+# username they joined the server with records a claim row. The VM
+# role sync reads the claims (GET /discord/claims), checks the
+# disclaimer hash, resolves the username to a Discord user ID, and
+# links the account - the paid roles then land through the normal
+# sync. No claim = no link = no paid roles. This replaces the !claim
+# bot flow, which cannot run here: the bot token stays inside the
+# registered connection and never reaches a file or an env var, so
+# nothing on this stack can hold a gateway connection.
+CLAIM_PAGE = AGREE_PAGE.replace(
+    'action="/agree/__CODE__/accept"',
+    'action="/discord-claim/__CODE__/accept"').replace(
+    "If you do not agree, close this page and do not enter the channel.",
+    "If you do not agree, close this page and do not enter the server.").replace(
+    '<form method="post" action="/discord-claim/__CODE__/accept">',
+    '<form method="post" action="/discord-claim/__CODE__/accept">'
+    '<div style="max-width:760px;margin:0 auto 12px;text-align:left">'
+    '<label for="du" style="display:block;font-size:14px;margin-bottom:6px">'
+    "Your Discord username - the name you joined the server with</label>"
+    '<input id="du" name="discord_username" required maxlength="40" '
+    'autocomplete="off" style="width:100%;box-sizing:border-box;'
+    'padding:12px;border-radius:8px;border:1px solid #1c232e;'
+    'background:#0b0e13;color:#fff;font-size:16px"></div>').replace(
+    "WAIT. CONFIRM. EXECUTE.</div>",
+    "WAIT. CONFIRM. EXECUTE.</div>"
+    '<p style="text-align:center">This page turns on your paid Discord '
+    "channels. Read the terms, put your Discord username in the box at "
+    "the bottom, and tap agree. Your channels switch on within about "
+    "15 minutes.</p>")
+
+CLAIM_DONE_PAGE = """<!DOCTYPE html><html><head><meta charset="utf-8">
+<meta name="viewport" content="width=device-width, initial-scale=1">
+<title>Spy Before You Buy - Claim received</title>
+<style>
+body{background:#000;color:#e8ecf1;font-family:-apple-system,BlinkMacSystemFont,'Segoe UI',Roboto,sans-serif;margin:0;padding:24px 16px;}
+.wrap{max-width:760px;margin:0 auto;}
+.brand{color:#30857a;font-weight:800;letter-spacing:2px;font-size:13px;text-align:center;margin-bottom:4px;}
+.tagline{color:#8b94a3;font-size:11px;letter-spacing:3px;text-align:center;margin-bottom:28px;}
+p,li{font-size:14px;line-height:1.65;color:#c9d1d9;}
+a{color:#30857a;}
+</style></head><body><div class="wrap">
+<div class="brand">SPY BEFORE YOU BUY</div>
+<div class="tagline">WAIT. CONFIRM. EXECUTE.</div>
+<h1>Done - claim received</h1>
+<p>Your paid Discord channels will switch on within about 15 minutes.</p>
+<p>Not in the server yet? Join first:
+<a href="/agree-discord/Ybz5mGVXpE">tap here, agree to the terms, and you are in</a> -
+your channels open once you are in and the claim runs.</p>
+<p>Wrong username? Open your claim link again and submit it with the
+right one - the newest one is the one that counts.</p>
+<p>If your channels are not open after an hour, reply to your welcome
+email and I will sort it out.</p>
+</div></body></html>
+"""
+
+USERNAME_RE = re.compile(r"^[A-Za-z0-9._-]{2,40}$")
+
+
+def _sub_by_invite_code(code):
+    """The site_subs row whose personal invite link carries this
+    code, or None. The code is the member's proof of subscription,
+    same as at the /agree gate."""
+    con = _subs_db()
+    try:
+        rows = con.execute(
+            "SELECT email, plan, status, invite_link FROM site_subs"
+        ).fetchall()
+    finally:
+        con.close()
+    for email, plan, status, invite in rows:
+        c = (invite or "").split("https://t.me/+", 1)[-1]
+        if c and c == code:
+            return {"email": email, "plan": plan, "status": status}
+    return None
+
+
+@app.get("/discord-claim/{code}", response_class=HTMLResponse)
+def discord_claim_page(code: str):
+    if not CODE_RE.match(code) or not _sub_by_invite_code(code):
+        return HTMLResponse("Invalid link.", status_code=404)
+    try:
+        with open(DISC_PATH) as f:
+            body = _md_to_html(f.read())
+    except OSError:
+        return HTMLResponse("Terms unavailable - contact the owner.", status_code=500)
+    return HTMLResponse(CLAIM_PAGE.replace("__BODY__", body).replace("__CODE__", code), headers=NO_STORE)
+
+
+@app.post("/discord-claim/{code}/accept", response_class=HTMLResponse)
+async def discord_claim_accept(code: str, request: Request):
+    sub = _sub_by_invite_code(code) if CODE_RE.match(code) else None
+    if not sub:
+        return HTMLResponse("Invalid link.", status_code=404)
+    form = await request.form()
+    uname = str(form.get("discord_username") or "").strip()
+    if not USERNAME_RE.match(uname):
+        return HTMLResponse(
+            "That Discord username does not look right - go back and "
+            "check it. It is the name on your Discord profile, not "
+            "your email.", status_code=400)
+    try:
+        with open(DISC_PATH) as f:
+            disc_text = f.read()
+    except OSError:
+        return HTMLResponse("Terms unavailable - contact the owner.", status_code=500)
+    d_hash = hashlib.sha256(disc_text.encode("utf-8")).hexdigest()
+    ip = (request.headers.get("x-forwarded-for", "").split(",")[0].strip()
+          or (request.client.host if request.client else ""))
+    con = _db()
+    try:
+        con.execute("""CREATE TABLE IF NOT EXISTS discord_claims
+                       (code TEXT, email TEXT, discord_username TEXT,
+                        disc_hash TEXT, ts REAL, ip TEXT)""")
+        con.execute(
+            "INSERT INTO discord_claims VALUES (?,?,?,?,?,?)",
+            (code, sub["email"], uname, d_hash, time.time(), ip))
+        con.commit()
+    finally:
+        con.close()
+    return HTMLResponse(CLAIM_DONE_PAGE, headers=NO_STORE)
+
+
+@app.get("/discord/claims")
+def discord_claims_list(key: str = ""):
+    """Keyed: every Discord claim on file, oldest first. The VM role
+    sync bridges these into account links and remembers which ones
+    (by code + ts) it has already processed."""
+    if not _key_ok(key):
+        return JSONResponse({"detail": "not found"}, status_code=404)
+    con = _db()
+    try:
+        con.execute("""CREATE TABLE IF NOT EXISTS discord_claims
+                       (code TEXT, email TEXT, discord_username TEXT,
+                        disc_hash TEXT, ts REAL, ip TEXT)""")
+        rows = con.execute(
+            "SELECT code, email, discord_username, disc_hash, ts "
+            "FROM discord_claims ORDER BY ts").fetchall()
+    finally:
+        con.close()
+    return {"claims": [
+        {"code": c, "email": e, "discord_username": u,
+         "disc_hash": h, "ts": t} for c, e, u, h, t in rows]}
+
+
 # ---------- routes ----------
 # ---------- installable app (PWA): manifest, service worker, icons ------
 # Public on purpose: browsers fetch these before login and they carry no
@@ -4739,7 +4887,9 @@ Tap this link, read the terms and tap agree:
 You land on the free side of the server first - Step 2 turns on the rest.
 
 Step 2 - Turn on your paid channels
-Reply to this email with your Discord username - the name you joined the server with - and I will switch your paid channels on. I do it by hand, so it can take a few hours, always within 24 hours.
+Tap your personal claim link:
+{GATE_BASE}/discord-claim/{code}
+Read the terms, tap agree, and enter your Discord username - the name you joined the server with. Your paid channels switch on within about 15 minutes. The link is only for you - do not share it.
 
 Step 3 - Turn on your TradingView indicators
 Did you enter your TradingView username when you paid? Then you are done - your indicators are being switched on.
