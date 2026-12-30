@@ -4733,20 +4733,23 @@ SpyBeforeYouBuy"""
 
 If this landed in your spam or junk folder, move it to your inbox first - the links below will not work properly from spam.
 
-Step 1 - Join the private Telegram channel
-Tap your personal link:
-{GATE_BASE}/agree/{code}
-It works once and it is only for you - do not share it.
+Step 1 - Join the Discord server
+Tap this link, read the terms and tap agree:
+{GATE_BASE}/agree-discord/Ybz5mGVXpE
+You land on the free side of the server first - Step 2 turns on the rest.
 
-Step 2 - Turn on your TradingView indicators
+Step 2 - Turn on your paid channels
+Reply to this email with your Discord username - the name you joined the server with - and I will switch your paid channels on. I do it by hand, so it can take a few hours, always within 24 hours.
+
+Step 3 - Turn on your TradingView indicators
 Did you enter your TradingView username when you paid? Then you are done - your indicators are being switched on.
 If not, tap this link and enter it now: {GATE_BASE}/tradingview
 No TradingView account yet? Make a free one at tradingview.com first, then enter your username at the same link.
 
 They show up in TradingView under Indicators, then Invite-only scripts. I switch them on by hand, so they can take up to 24 hours to appear. If they are not there after 24 hours, reply to this email and I will sort it.
 
-Step 3 - Put the GEX app on your phone
-Access is granted through your Telegram account, so join the channel in Step 1 first - that unlocks your app login. Then follow the iPhone / Samsung steps here: https://spybeforeyoubuytrading.com/gex-heatmap/#gex-app-install
+Step 4 - Put the GEX app on your phone
+Sign in with your subscription email - this email address. Then follow the iPhone / Samsung steps here: https://spybeforeyoubuytrading.com/gex-heatmap/#gex-app-install
 
 Questions? Reply to this email or write to {SUPPORT_EMAIL} and I will get you sorted.
 
