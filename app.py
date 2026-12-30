@@ -655,6 +655,8 @@ def login_page() -> str:
 # shows the full terms; clicking agree logs (code, time, IP, user agent) in
 # usage.db and redirects to the one-time Telegram invite https://t.me/+<code>.
 DISC_PATH = os.path.join(APP_DIR, "disclaimer.md")
+NO_STORE = {"Cache-Control": "no-store, no-cache, must-revalidate, private",
+            "Pragma": "no-cache", "Expires": "0"}
 CODE_RE = re.compile(r"^[A-Za-z0-9_-]{6,64}$")
 
 
@@ -754,7 +756,7 @@ def agree_page(code: str):
             body = _md_to_html(f.read())
     except OSError:
         return HTMLResponse("Terms unavailable - contact the owner.", status_code=500)
-    return AGREE_PAGE.replace("__BODY__", body).replace("__CODE__", code)
+    return HTMLResponse(AGREE_PAGE.replace("__BODY__", body).replace("__CODE__", code), headers=NO_STORE)
 
 
 @app.post("/agree/{code}/accept")
@@ -773,7 +775,7 @@ def agree_accept(code: str, request: Request):
         con.commit()
     finally:
         con.close()
-    return RedirectResponse(f"https://t.me/+{code}", status_code=302)
+    return RedirectResponse(f"https://t.me/+{code}", status_code=302, headers=NO_STORE)
 
 
 # ---------- subscriber disclaimer gate (Discord) ----------
@@ -799,7 +801,7 @@ def agree_discord_page(code: str):
             body = _md_to_html(f.read())
     except OSError:
         return HTMLResponse("Terms unavailable - contact the owner.", status_code=500)
-    return AGREE_PAGE_DISCORD.replace("__BODY__", body).replace("__CODE__", code)
+    return HTMLResponse(AGREE_PAGE_DISCORD.replace("__BODY__", body).replace("__CODE__", code), headers=NO_STORE)
 
 
 @app.post("/agree-discord/{code}/accept")
@@ -818,7 +820,7 @@ def agree_discord_accept(code: str, request: Request):
         con.commit()
     finally:
         con.close()
-    return RedirectResponse(f"https://discord.gg/{code}", status_code=302)
+    return RedirectResponse(f"https://discord.gg/{code}", status_code=302, headers=NO_STORE)
 
 
 # ---------- routes ----------
