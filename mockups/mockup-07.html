@@ -1,0 +1,50 @@
+<!DOCTYPE html>
+<html lang="en"><head><meta charset="utf-8">
+<meta name="viewport" content="width=device-width, initial-scale=1">
+<title>Mockup 07 - Levels table</title>
+<style>
+  * { box-sizing: border-box; margin: 0; padding: 0; }
+  body { background: #000; color: #fff; font-family: -apple-system, BlinkMacSystemFont, 'Segoe UI', Roboto, sans-serif; }
+  .wrap { max-width: 1180px; margin: 0 auto; padding: 0 20px 48px; text-align: center; }
+  .brand { padding: 24px 16px 4px; }
+  .brand h1 { font-size: 32px; font-weight: 800; letter-spacing: 3px; }
+  .brand .tag { color: #30857a; letter-spacing: 6px; font-size: 11px; font-weight: 600; margin-top: 6px; }
+  .tickerbar { display: flex; gap: 10px; justify-content: center; margin: 14px 0 20px; }
+  .tickerbar input { background: #111; border: 1px solid #333; color: #fff; font-size: 16px; padding: 10px 14px; border-radius: 10px; width: 170px; text-align: center; text-transform: uppercase; }
+  .tickerbar button { background: #30857a; color: #fff; border: none; font-size: 15px; font-weight: 700; padding: 10px 26px; border-radius: 10px; }
+  .hm { width: 100%; display: block; border-radius: 12px; border: 1px solid #222; }
+  .levels { max-width: 760px; margin: 24px auto 0; text-align: left; }
+  .levels h3 { font-size: 13px; color: #30857a; letter-spacing: 2px; margin-bottom: 12px; }
+  table { width: 100%; border-collapse: collapse; background: #0b0e13; border: 1px solid #1c232e; border-radius: 12px; overflow: hidden; font-size: 15px; }
+  th { text-align: left; color: #888; font-size: 12px; letter-spacing: 1.5px; padding: 12px 18px; border-bottom: 1px solid #1c232e; }
+  td { padding: 13px 18px; border-bottom: 1px solid #141a24; }
+  tr:last-child td { border-bottom: none; }
+  td.strike { font-weight: 800; font-size: 17px; }
+  td.gamma { font-weight: 700; text-align: right; }
+  .r { color: #f87171; } .g { color: #4ade80; } .w { color: #fff; }
+  .tagcell { font-size: 11px; font-weight: 800; letter-spacing: 1px; padding: 4px 10px; border-radius: 6px; }
+  .tagcell.put { background: rgba(239,68,68,.15); color: #f87171; }
+  .tagcell.call { background: rgba(74,222,128,.12); color: #4ade80; }
+  .tagcell.spot { background: rgba(48,133,122,.2); color: #5eead4; }
+  .sugg { max-width: 760px; margin: 16px auto 0; text-align: left; background: rgba(250,204,21,.07); border: 1px solid rgba(250,204,21,.4); border-radius: 10px; padding: 14px 18px; font-size: 15px; }
+  .sugg b { color: #facc15; }
+  .fine { color: #555; font-size: 12px; margin-top: 16px; }
+</style></head><body>
+<div class="wrap">
+  <div class="brand"><h1>SPY BEFORE YOU BUY</h1><div class="tag">WAIT. CONFIRM. EXECUTE.</div></div>
+  <div class="tickerbar"><input value="IREN" readonly><button>Generate</button></div>
+  <img class="hm" src="assets/iren-heatmap.png" alt="IREN GEX heatmap">
+  <div class="levels">
+    <h3>KEY LEVELS - $IREN</h3>
+    <table>
+      <tr><th>LEVEL</th><th>STRIKE</th><th style="text-align:right">GAMMA</th></tr>
+      <tr><td><span class="tagcell put">PUT WALL</span></td><td class="strike r">$25</td><td class="gamma r">-$4.6M</td></tr>
+      <tr><td><span class="tagcell call">CALL WALL</span></td><td class="strike g">$32</td><td class="gamma g">$1.3M</td></tr>
+      <tr><td><span class="tagcell spot">SPOT</span></td><td class="strike w">$26.67</td><td class="gamma w">between walls</td></tr>
+      <tr><td>NET GAMMA</td><td class="strike w">-</td><td class="gamma r">-$11.8M</td></tr>
+    </table>
+    <div class="sugg"><b>MAP POINTS TO:</b> $25 puts expiring Dec 18 - the put wall is 3x heavier than the call wall, and Dec 18 holds the biggest put expiry pile.</div>
+  </div>
+  <p class="fine">Not financial advice - for education only.</p>
+</div>
+</body></html>

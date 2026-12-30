@@ -1,0 +1,41 @@
+<!DOCTYPE html>
+<html lang="en"><head><meta charset="utf-8">
+<meta name="viewport" content="width=device-width, initial-scale=1">
+<title>Mockup 06 - Explain like I'm new</title>
+<style>
+  * { box-sizing: border-box; margin: 0; padding: 0; }
+  body { background: #000; color: #fff; font-family: -apple-system, BlinkMacSystemFont, 'Segoe UI', Roboto, sans-serif; }
+  .wrap { max-width: 1180px; margin: 0 auto; padding: 0 20px 48px; text-align: center; }
+  .brand { padding: 24px 16px 4px; }
+  .brand h1 { font-size: 32px; font-weight: 800; letter-spacing: 3px; }
+  .brand .tag { color: #30857a; letter-spacing: 6px; font-size: 11px; font-weight: 600; margin-top: 6px; }
+  .tickerbar { display: flex; gap: 10px; justify-content: center; margin: 14px 0 20px; }
+  .tickerbar input { background: #111; border: 1px solid #333; color: #fff; font-size: 16px; padding: 10px 14px; border-radius: 10px; width: 170px; text-align: center; text-transform: uppercase; }
+  .tickerbar button { background: #30857a; color: #fff; border: none; font-size: 15px; font-weight: 700; padding: 10px 26px; border-radius: 10px; }
+  .hm { width: 100%; display: block; border-radius: 12px; border: 1px solid #222; }
+  .toggle { display: inline-flex; background: #111; border: 1px solid #2a2f3a; border-radius: 999px; padding: 4px; margin: 24px 0 18px; }
+  .toggle span { padding: 8px 22px; border-radius: 999px; font-size: 14px; font-weight: 700; color: #888; }
+  .toggle span.on { background: #30857a; color: #fff; }
+  .plain { max-width: 760px; margin: 0 auto; text-align: left; background: #0b0e13; border: 1px solid #1c232e; border-radius: 14px; padding: 26px 28px; }
+  .plain h3 { font-size: 18px; margin-bottom: 14px; }
+  .plain h3 .b { color: #f87171; }
+  .plain p { color: #cfd6df; font-size: 15.5px; line-height: 1.75; margin-bottom: 12px; }
+  .plain .pick { background: rgba(250,204,21,.07); border: 1px solid rgba(250,204,21,.4); border-radius: 10px; padding: 14px 18px; margin-top: 16px; font-size: 15.5px; }
+  .plain .pick b { color: #facc15; }
+  .fine { color: #555; font-size: 12px; margin-top: 16px; }
+</style></head><body>
+<div class="wrap">
+  <div class="brand"><h1>SPY BEFORE YOU BUY</h1><div class="tag">WAIT. CONFIRM. EXECUTE.</div></div>
+  <div class="tickerbar"><input value="IREN" readonly><button>Generate</button></div>
+  <img class="hm" src="assets/iren-heatmap.png" alt="IREN GEX heatmap">
+  <div class="toggle"><span class="on">Explain like I'm new</span><span>Pro read</span></div>
+  <div class="plain">
+    <h3>$IREN looks <span class="b">BEARISH</span> right now</h3>
+    <p>Think of the heatmap as a map of where the big money placed its bets. The brightest red zone sits at the <b>$25</b> strike - that means a huge pile of put options (bets the stock drops) is stacked there, and prices tend to get pulled toward the heaviest pile.</p>
+    <p>Right now IREN trades at <b>$26.67</b>, just above that heavy $25 zone, and the call side above ($32) is much lighter. More weight below than above means gravity points down.</p>
+    <p>The single biggest clump of those put bets expires on <b>Dec 18</b> - that is the date the most money is positioned for.</p>
+    <div class="pick"><b>PUT SIMPLY:</b> the map points to <b>$25 puts expiring Dec 18</b> - that is the strike and date where the bearish money is heaviest.</div>
+  </div>
+  <p class="fine">Not financial advice - for education only.</p>
+</div>
+</body></html>

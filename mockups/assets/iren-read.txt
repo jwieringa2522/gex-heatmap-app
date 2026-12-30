@@ -1,0 +1,9 @@
+$IREN
+
+- Put wall $25 (-$4.6M) vs call wall $32 ($1.3M) - heavier magnet below
+
+- Price $26.67 between the walls; most of the $35 put gamma expires Dec 18
+
+- Net gamma -$11.8M (negative) - put side winning, bigger swings
+
+- Lean: BEARISH (favors puts) - put side dominates

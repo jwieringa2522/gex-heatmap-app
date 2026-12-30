@@ -1,0 +1,40 @@
+<!DOCTYPE html>
+<html lang="en"><head><meta charset="utf-8">
+<meta name="viewport" content="width=device-width, initial-scale=1">
+<title>Mockup 08 - Zoom focus on the wall</title>
+<style>
+  * { box-sizing: border-box; margin: 0; padding: 0; }
+  body { background: #000; color: #fff; font-family: -apple-system, BlinkMacSystemFont, 'Segoe UI', Roboto, sans-serif; }
+  .wrap { max-width: 1180px; margin: 0 auto; padding: 0 20px 48px; text-align: center; }
+  .brand { padding: 24px 16px 4px; }
+  .brand h1 { font-size: 32px; font-weight: 800; letter-spacing: 3px; }
+  .brand .tag { color: #30857a; letter-spacing: 6px; font-size: 11px; font-weight: 600; margin-top: 6px; }
+  .tickerbar { display: flex; gap: 10px; justify-content: center; margin: 14px 0 20px; }
+  .tickerbar input { background: #111; border: 1px solid #333; color: #fff; font-size: 16px; padding: 10px 14px; border-radius: 10px; width: 170px; text-align: center; text-transform: uppercase; }
+  .tickerbar button { background: #30857a; color: #fff; border: none; font-size: 15px; font-weight: 700; padding: 10px 26px; border-radius: 10px; }
+  .hm { width: 100%; display: block; border-radius: 12px; border: 1px solid #222; }
+  .zoomcap { color: #888; font-size: 13px; margin: 14px 0 20px; }
+  .zoom { position: relative; border-radius: 12px; border: 2px solid #facc15; max-width: 900px; margin: 0 auto; overflow: hidden; }
+  .zoom img { width: 100%; display: block; }
+  .zoom .pin { position: absolute; left: 50%; top: 46%; transform: translate(-50%,-50%); background: #facc15; color: #000; font-weight: 800; font-size: 13px; padding: 8px 14px; border-radius: 999px; white-space: nowrap; box-shadow: 0 4px 18px rgba(0,0,0,.6); }
+  .zlabel { color: #facc15; font-size: 12px; font-weight: 800; letter-spacing: 2px; margin-bottom: 10px; }
+  .ztext { max-width: 760px; margin: 18px auto 0; text-align: left; background: #0b0e13; border: 1px solid #1c232e; border-radius: 12px; padding: 20px 24px; }
+  .ztext p { font-size: 15px; line-height: 1.7; color: #ddd; margin-bottom: 8px; }
+  .ztext .sugg { color: #facc15; font-weight: 700; }
+  .fine { color: #555; font-size: 12px; margin-top: 16px; }
+</style></head><body>
+<div class="wrap">
+  <div class="brand"><h1>SPY BEFORE YOU BUY</h1><div class="tag">WAIT. CONFIRM. EXECUTE.</div></div>
+  <div class="tickerbar"><input value="IREN" readonly><button>Generate</button></div>
+  <img class="hm" src="assets/iren-heatmap.png" alt="IREN GEX heatmap">
+  <p class="zoomcap">Full map above - zoomed view of the money zone below</p>
+  <div class="zlabel">ZOOM: THE $25 PUT WALL</div>
+  <div class="zoom"><img src="assets/iren-zoom.png" alt="Zoomed $25 put wall"><div class="pin">$25 wall - $4.6M put gamma</div></div>
+  <div class="ztext">
+    <p>- This zoomed crop centers on the $25 row, where the yellow standout cell marks the biggest put-gamma expiry pile (Dec 18).</p>
+    <p>- Compare it to the $32 call wall row above it: far lighter green. The red side wins by 3 to 1.</p>
+    <p class="sugg">- Map points to: $25 puts expiring Dec 18 - lean BEARISH (favors puts).</p>
+  </div>
+  <p class="fine">Not financial advice - for education only.</p>
+</div>
+</body></html>

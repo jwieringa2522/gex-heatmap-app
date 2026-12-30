@@ -9207,12 +9207,12 @@ _SUPPORT_FACTS = """SpyBeforeYouBuy facts (the ONLY facts you may use):
   active trade.
 - The pre-market Gamma Brief covers SPY and QQQ: their ceiling and
   floor levels before the bell, the anticipated moves for SPY and QQQ
-  on the day, and Justin's view for the day. It lands in the channel
+  on the day, and my take for the day. It lands in the channel
   at 8:00 AM CT on trading days.
 - The daily whale scanner posts one top call and one top put every
   trading day. Every card shows the strike, expiry, volume and open
   interest, the flow side (BID or ASK with the percent of volume), a
-  grade from A+ to F, and Justin's read.
+  grade from A+ to F, and my read.
 - Briefs and alerts are written in plain English, and the education
   material (education, TA and account challenges) is beginner
   friendly.

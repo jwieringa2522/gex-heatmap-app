@@ -1,0 +1,64 @@
+<!DOCTYPE html>
+<html lang="en"><head><meta charset="utf-8">
+<meta name="viewport" content="width=device-width, initial-scale=1">
+<title>Consolidated GEX results - AMD</title>
+<style>
+  * { box-sizing:border-box; margin:0; padding:0; }
+  body { background:#000; color:#fff; font-family:-apple-system,BlinkMacSystemFont,'Segoe UI',Roboto,sans-serif; }
+  .top { max-width:1100px; margin:0 auto; padding:26px 16px 0; text-align:center; }
+  .brand h1 { font-size:34px; font-weight:800; letter-spacing:3px; }
+  .brand .tag { color:#30857a; letter-spacing:6px; font-size:11px; font-weight:600; margin-top:6px; }
+  .tickerbar { display:flex; gap:10px; justify-content:center; margin:18px 0 22px; flex-wrap:wrap; }
+  .tickerbar input { background:#111; border:1px solid #333; color:#fff; font-size:16px; padding:10px 14px; border-radius:10px; width:170px; text-align:center; text-transform:uppercase; }
+  .tickerbar button { background:#30857a; color:#fff; border:none; font-size:15px; font-weight:700; padding:10px 26px; border-radius:10px; }
+  #tiles { display:grid; grid-template-columns:repeat(5,1fr); gap:8px; margin:0 auto 22px; }
+  .tile { background:#0b0e13; border:1px solid #1c232e; border-radius:10px; padding:10px 6px; }
+  .tile .k { font-size:10px; letter-spacing:2px; color:#777; }
+  .tile .v { font-size:17px; font-weight:700; margin-top:4px; }
+  .tile .v.r { color:#f87171; } .tile .v.g { color:#4ade80; } .tile .v.y { color:#facc15; }
+  .verdict { text-align:center; padding:14px 16px; font-size:19px; font-weight:700; border-top:1px solid; border-bottom:1px solid; }
+  .verdict small { display:block; font-weight:400; font-size:13px; color:#aaa; margin-top:4px; }
+  .verdict.bearish { background:rgba(239,68,68,.12); border-color:rgba(239,68,68,.5); }
+  .verdict.bearish .lv { color:#f87171; }
+  .verdict.bullish { background:rgba(34,197,94,.12); border-color:rgba(34,197,94,.5); }
+  .verdict.bullish .lv { color:#4ade80; }
+  .verdict.neutral { background:rgba(148,163,184,.10); border-color:rgba(148,163,184,.4); }
+  .verdict.neutral .lv { color:#cbd5e1; }
+  .bleed img { width:100%; display:block; }
+  .bottom { max-width:1100px; margin:0 auto; padding:0 16px 40px; }
+  #steps { display:grid; grid-template-columns:repeat(3,1fr); gap:14px; margin-top:26px; }
+  .step { background:#0b0e13; border:1px solid #1c232e; border-radius:14px; padding:20px; }
+  .step .num { display:inline-flex; width:34px; height:34px; border-radius:50%; background:#30857a; color:#fff; font-weight:800; align-items:center; justify-content:center; margin-bottom:12px; }
+  .step h4 { font-size:14px; letter-spacing:1px; margin-bottom:10px; }
+  .step p { font-size:14px; line-height:1.7; color:#bbb; }
+  .step p b { color:#fff; }
+  .step p b.r { color:#f87171; } .step p b.g { color:#4ade80; } .step p b.y { color:#facc15; }
+  .play { background:linear-gradient(180deg,#10151c,#0b0e13); border:1px solid #facc15; border-radius:16px; padding:26px 28px; margin-top:22px; }
+  .play .kicker { color:#facc15; font-size:12px; font-weight:800; letter-spacing:3px; margin-bottom:10px; }
+  .play .big { font-size:30px; font-weight:800; margin-bottom:10px; }
+  .play .big .put { color:#f87171; } .play .big .call { color:#4ade80; }
+  .play p { color:#ccc; font-size:15px; line-height:1.6; }
+  .play p b { color:#fff; }
+  .play .why { margin-top:12px; padding-top:12px; border-top:1px solid #222; color:#999; font-size:14px; }
+  .fine { color:#555; font-size:12px; margin-top:18px; text-align:center; }
+  @media (max-width:700px){
+    .brand h1 { font-size:24px; }
+    #tiles { grid-template-columns:repeat(3,1fr); }
+    #steps { grid-template-columns:1fr; }
+    .verdict { font-size:16px; }
+    .play .big { font-size:24px; }
+  }
+</style></head><body>
+  <div class="top">
+    <div class="brand"><h1>SPY BEFORE YOU BUY</h1><div class="tag">WAIT. CONFIRM. EXECUTE.</div></div>
+    <div class="tickerbar"><input value="AMD" readonly><button>Generate</button></div>
+    <div id="tiles"><div class="tile"><div class="k">TICKER</div><div class="v">$AMD</div></div><div class="tile"><div class="k">SPOT</div><div class="v">$541.35</div></div><div class="tile"><div class="k">PUT WALL</div><div class="v r">$500</div></div><div class="tile"><div class="k">CALL WALL</div><div class="v g">$620</div></div><div class="tile"><div class="k">NET GEX</div><div class="v g">$1.7M</div></div></div>
+  </div>
+  <div class="verdict neutral"><span class="lv">AMD looks NEUTRAL right now</span> - neither side is in control<small>Chain as of 2026-10-20 13:53 (CBOE delayed ~15 min)</small></div>
+  <div class="bleed"><img src="assets/v2-AMD.png" alt="AMD GEX heatmap"></div>
+  <div class="bottom">
+    <div id="steps"><div class="step"><div class="num">1</div><h4>FIND THE WALLS</h4><p>Big money clusters at two strikes: the <b class="r">$500 put wall</b> (-$3.1M) below and the <b class="g">$620 call wall</b> ($4.0M) above. The call wall is about 1x heavier - that is the magnet.</p></div><div class="step"><div class="num">2</div><h4>SEE WHERE PRICE SITS</h4><p><b>$AMD</b> trades at <b>$541.35</b>, between the walls, closer to the put wall. Net gamma is <b>$1.7M</b>, so the call side is winning and price gets choppy.</p></div><div class="step"><div class="num">3</div><h4>WHAT TO WATCH</h4><p>Neither side in control - expect chop between the walls with no strong magnet. No single strike stands out, so waiting for a heavier wall is the patient play.</p></div></div>
+    
+    <p class="fine">Not financial advice - for education only.</p>
+  </div>
+</body></html>

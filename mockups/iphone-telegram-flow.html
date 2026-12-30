@@ -1,0 +1,131 @@
+<!DOCTYPE html>
+<html lang="en">
+<head>
+<meta charset="utf-8">
+<style>
+  * { margin:0; padding:0; box-sizing:border-box; font-family:-apple-system, "Helvetica Neue", Arial, sans-serif; }
+  body { background:#101012; width:1180px; height:1010px; color:#fff; }
+  .wrap { display:flex; gap:56px; justify-content:center; padding-top:26px; }
+  .col { width:390px; }
+  .label { text-align:center; font-size:21px; font-weight:700; margin-bottom:14px; color:#e8e8e8; }
+  .label span { color:#39c2b2; }
+  .phone { width:390px; height:844px; background:#000; border-radius:46px; border:3px solid #3a3a3f; overflow:hidden; position:relative; box-shadow:0 18px 50px rgba(0,0,0,.6); }
+  .statusbar { display:flex; justify-content:space-between; padding:12px 26px 4px; font-size:14px; font-weight:600; background:#000; }
+  /* Telegram in-app browser chrome */
+  .tg-top { background:#1c1c1f; padding:8px 14px 10px; display:flex; align-items:center; gap:10px; border-bottom:1px solid #333; }
+  .tg-top .x { font-size:19px; color:#d7d7d7; width:24px; }
+  .tg-title { flex:1; text-align:center; }
+  .tg-title .t1 { font-size:14.5px; font-weight:700; }
+  .tg-title .t2 { font-size:11px; color:#9a9aa0; }
+  .tg-top .ic { color:#d7d7d7; font-size:16px; }
+  .browserbar { position:absolute; left:0; right:0; bottom:0; height:56px; background:#1c1c1f; border-top:1px solid #333; display:flex; align-items:center; justify-content:space-around; padding:0 8px; }
+  .browserbar .b { color:#c9c9ce; font-size:19px; position:relative; }
+  .browserbar .b.dim { color:#5a5a60; }
+  .ring { border:2.5px solid #39c2b2; border-radius:50%; width:42px; height:42px; display:flex; align-items:center; justify-content:center; }
+  .callout { position:absolute; bottom:66px; right:12px; background:#39c2b2; color:#04211d; font-size:12.5px; font-weight:800; padding:6px 10px; border-radius:9px; }
+  .callout:after { content:""; position:absolute; right:22px; bottom:-7px; border:7px solid transparent; border-top-color:#39c2b2; border-bottom:0; }
+  /* Safari chrome */
+  .safari-addr { padding:6px 14px 8px; background:#000; }
+  .addrpill { background:#2c2c2e; color:#e6e6e6; border-radius:11px; text-align:center; font-size:13.5px; padding:8px 0; }
+  .safari-bar { position:absolute; left:0; right:0; bottom:0; height:56px; background:#161617; border-top:1px solid #2e2e30; display:flex; align-items:center; justify-content:space-around; }
+  .safari-bar .b { color:#0a84ff; font-size:19px; }
+  .safari-bar .b.dim { color:#48484c; }
+  /* Page content */
+  .page { padding:26px 22px 70px; }
+  .brand { color:#39c2b2; font-size:12.5px; font-weight:800; letter-spacing:2.5px; }
+  .brandsub { color:#8e8e93; font-size:10.5px; letter-spacing:1.6px; margin-top:3px; }
+  h1 { font-size:33px; font-weight:800; margin-top:10px; }
+  .copy { color:#c9c9ce; font-size:14.5px; line-height:1.5; margin-top:14px; }
+  .tgbtn { margin-top:22px; background:#229ed9; color:#fff; font-weight:700; font-size:16px; text-align:center; padding:14px 0; border-radius:11px; }
+  .warn { margin-top:26px; border:1.6px solid #b98a1d; background:#241b04; border-radius:13px; padding:14px 15px; }
+  .warn .wt { color:#ffcf4d; font-weight:800; font-size:14.5px; margin-bottom:5px; }
+  .warn .wc { color:#e8ddba; font-size:13.5px; line-height:1.5; }
+  .loggedin { color:#8e8e93; font-size:12.5px; margin-top:14px; }
+  .tickerrow { display:flex; gap:9px; margin-top:12px; }
+  .ticker { flex:1; background:#1a1a1c; border:1px solid #3a3a3f; border-radius:10px; color:#fff; font-size:16px; font-weight:700; padding:12px 14px; }
+  .gen { background:#175263; color:#fff; font-weight:700; font-size:15px; border-radius:10px; padding:12px 16px; }
+  .grid { display:grid; grid-template-columns:repeat(7,1fr); gap:4px; margin-top:16px; opacity:.9; }
+  .cell { height:26px; border-radius:4px; }
+  .card { margin-top:20px; background:#0d2229; border:2px solid #39c2b2; border-radius:15px; padding:16px 16px 13px; }
+  .card .ct { font-size:17.5px; font-weight:800; }
+  .step { display:flex; align-items:center; gap:11px; margin-top:12px; font-size:14.5px; color:#e6f4f2; }
+  .num { background:#39c2b2; color:#04211d; font-weight:800; width:24px; height:24px; border-radius:50%; text-align:center; line-height:24px; font-size:14px; flex:none; }
+  .card .note { color:#9fc6c0; font-size:12.5px; margin-top:12px; }
+  .shareic { display:inline-block; vertical-align:-3px; }
+  .caption { text-align:center; color:#a7a7ad; font-size:14.5px; margin-top:14px; line-height:1.45; padding:0 8px; }
+</style>
+</head>
+<body>
+<div class="wrap">
+
+  <!-- PHONE 1 : inside Telegram -->
+  <div class="col">
+    <div class="label">1 - Tapped <span>inside Telegram</span></div>
+    <div class="phone">
+      <div class="statusbar"><div>9:41</div><div>&#9679;&#9679;&#9679; &nbsp;&#8986;</div></div>
+      <div class="tg-top">
+        <div class="x">&#10005;</div>
+        <div class="tg-title"><div class="t1">GEX Heatmap</div><div class="t2">gex.spybeforeyoubuytrading.com</div></div>
+        <div class="ic">&#8635;</div>
+      </div>
+      <div class="page">
+        <div class="brand">SPY BEFORE YOU BUY</div>
+        <div class="brandsub">WAIT. CONFIRM. EXECUTE.</div>
+        <h1>GEX Heatmap</h1>
+        <div class="copy">This tool is for Spy Before You Buy channel members. Log in with Telegram to check your membership.</div>
+        <div class="tgbtn">&#9992;&nbsp; Log in with Telegram</div>
+        <div class="warn">
+          <div class="wt">Want the home-screen icon?</div>
+          <div class="wc">You are still inside Telegram's own browser. There is no "Add to Home Screen" in here - open the page in Safari first, using the compass button below.</div>
+        </div>
+      </div>
+      <div class="callout">Open in Safari</div>
+      <div class="browserbar">
+        <div class="b">&#8249;</div>
+        <div class="b dim">&#8250;</div>
+        <div class="b">&#9112;</div>
+        <div class="b"><div class="ring">&#9788;</div></div>
+        <div class="b">&#10064;</div>
+      </div>
+    </div>
+    <div class="caption">They land in Telegram's built-in browser first.<br>Login works here - installing does not.</div>
+  </div>
+
+  <!-- PHONE 2 : in Safari -->
+  <div class="col">
+    <div class="label">2 - Opened <span>in Safari</span></div>
+    <div class="phone">
+      <div class="statusbar"><div>9:41</div><div>&#9679;&#9679;&#9679; &nbsp;&#8986;</div></div>
+      <div class="safari-addr"><div class="addrpill">&#128274;&nbsp; gex.spybeforeyoubuytrading.com</div></div>
+      <div class="page" style="padding-top:14px;">
+        <div class="brand">SPY BEFORE YOU BUY</div>
+        <h1 style="font-size:28px;">GEX Heatmap</h1>
+        <div class="loggedin">Logged in - channel member &#10003;</div>
+        <div class="tickerrow"><div class="ticker">SPY</div><div class="gen">Generate</div></div>
+        <div class="grid">
+          <div class="cell" style="background:#123f37"></div><div class="cell" style="background:#8a1f1f"></div><div class="cell" style="background:#175c4f"></div><div class="cell" style="background:#5c1717"></div><div class="cell" style="background:#0f4d3f"></div><div class="cell" style="background:#a32727"></div><div class="cell" style="background:#123f37"></div>
+          <div class="cell" style="background:#175c4f"></div><div class="cell" style="background:#0f4d3f"></div><div class="cell" style="background:#7d1d1d"></div><div class="cell" style="background:#1e7a63"></div><div class="cell" style="background:#5c1717"></div><div class="cell" style="background:#175c4f"></div><div class="cell" style="background:#8a1f1f"></div>
+        </div>
+        <div class="card">
+          <div class="ct">Put GEX on your home screen</div>
+          <div class="step"><div class="num">1</div><div>Tap the <b>Share</b> icon at the bottom</div></div>
+          <div class="step"><div class="num">2</div><div>Tap <b>Add to Home Screen</b></div></div>
+          <div class="step"><div class="num">3</div><div>Tap <b>Add</b> - done, it opens like an app</div></div>
+          <div class="note">No App Store needed. Free.</div>
+        </div>
+      </div>
+      <div class="callout" style="right:auto; left:118px; bottom:66px;">1 - Tap Share</div>
+      <div class="safari-bar">
+        <div class="b dim">&#8249;</div>
+        <div class="b dim">&#8250;</div>
+        <div class="b"><div class="ring" style="border-color:#39c2b2;">&#9112;</div></div>
+        <div class="b">&#128214;</div>
+        <div class="b">&#10064;</div>
+      </div>
+    </div>
+    <div class="caption">In real Safari the 3 taps appear.<br>Then the GEX icon sits on their home screen.</div>
+  </div>
+
+</div>
+</body>
+</html>

@@ -1,0 +1,45 @@
+<!DOCTYPE html>
+<html lang="en"><head><meta charset="utf-8">
+<meta name="viewport" content="width=430, initial-scale=1">
+<title>Mockup 10 - Mobile first</title>
+<style>
+  * { box-sizing: border-box; margin: 0; padding: 0; }
+  body { background: #111; color: #fff; font-family: -apple-system, BlinkMacSystemFont, 'Segoe UI', Roboto, sans-serif; display: flex; justify-content: center; padding: 24px 0; }
+  .phone { width: 390px; background: #000; border-radius: 34px; border: 1px solid #333; overflow: hidden; }
+  .brand { text-align: center; padding: 20px 12px 4px; }
+  .brand h1 { font-size: 21px; font-weight: 800; letter-spacing: 2px; }
+  .brand .tag { color: #30857a; letter-spacing: 4px; font-size: 9px; font-weight: 600; margin-top: 4px; }
+  .tickerbar { display: flex; gap: 8px; justify-content: center; margin: 12px 0; padding: 0 14px; }
+  .tickerbar input { background: #111; border: 1px solid #333; color: #fff; font-size: 15px; padding: 9px 10px; border-radius: 9px; width: 120px; text-align: center; }
+  .tickerbar button { background: #30857a; color: #fff; border: none; font-size: 14px; font-weight: 700; padding: 9px 18px; border-radius: 9px; }
+  .verdict { margin: 0 14px 12px; background: rgba(239,68,68,.1); border: 1px solid rgba(239,68,68,.45); border-radius: 12px; padding: 12px 14px; font-size: 15px; font-weight: 800; }
+  .verdict span { color: #f87171; }
+  .verdict small { display: block; font-weight: 400; color: #999; font-size: 12px; margin-top: 3px; }
+  .hmwrap { padding: 0 14px; }
+  .hmwrap img { width: 100%; display: block; border-radius: 10px; border: 1px solid #222; }
+  .hint { color: #666; font-size: 11px; text-align: center; margin: 12px 0 8px; letter-spacing: 1px; }
+  .cards { display: flex; gap: 10px; overflow-x: auto; padding: 0 14px 6px; scroll-snap-type: x mandatory; }
+  .card { flex: 0 0 82%; scroll-snap-align: start; background: #0b0e13; border: 1px solid #1c232e; border-radius: 12px; padding: 16px; text-align: left; }
+  .card .k { color: #30857a; font-size: 10.5px; font-weight: 800; letter-spacing: 2px; margin-bottom: 8px; }
+  .card p { font-size: 13.5px; line-height: 1.6; color: #ddd; }
+  .card.hl { border-color: #facc15; }
+  .card.hl .k { color: #facc15; }
+  .card.hl .big { font-size: 20px; font-weight: 800; margin-bottom: 6px; }
+  .dots { text-align: center; color: #555; font-size: 12px; letter-spacing: 6px; margin: 8px 0 18px; }
+  .fine { color: #555; font-size: 10.5px; text-align: center; padding: 0 20px 20px; }
+</style></head><body>
+  <div class="phone">
+    <div class="brand"><h1>SPY BEFORE YOU BUY</h1><div class="tag">WAIT. CONFIRM. EXECUTE.</div></div>
+    <div class="tickerbar"><input value="IREN" readonly><button>Generate</button></div>
+    <div class="verdict"><span>BEARISH</span> - put side in control<small>$IREN $26.67 - chain 13:31 CT</small></div>
+    <div class="hmwrap"><img src="assets/iren-heatmap.png" alt="IREN GEX heatmap"></div>
+    <div class="hint">SWIPE FOR THE READ</div>
+    <div class="cards">
+      <div class="card"><div class="k">THE WALLS</div><p>Put wall <b style="color:#f87171">$25</b> (-$4.6M) vs call wall <b style="color:#4ade80">$32</b> ($1.3M). The magnet below is 3x heavier.</p></div>
+      <div class="card"><div class="k">PRICE + NET</div><p>$26.67 sits between the walls. Net gamma -$11.8M (negative) - put side winning, bigger swings.</p></div>
+      <div class="card hl"><div class="k">MAP POINTS TO</div><div class="big">$25 puts / Dec 18</div><p>Heaviest put gamma sits at the $25 wall; biggest expiry pile is Dec 18.</p></div>
+    </div>
+    <div class="dots">&#9679; &#9679; &#9679;</div>
+    <p class="fine">Not financial advice - for education only.</p>
+  </div>
+</body></html>

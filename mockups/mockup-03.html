@@ -1,0 +1,50 @@
+<!DOCTYPE html>
+<html lang="en"><head><meta charset="utf-8">
+<meta name="viewport" content="width=device-width, initial-scale=1">
+<title>Mockup 03 - Side by side</title>
+<style>
+  * { box-sizing: border-box; margin: 0; padding: 0; }
+  body { background: #000; color: #fff; font-family: -apple-system, BlinkMacSystemFont, 'Segoe UI', Roboto, sans-serif; }
+  .brand { text-align: center; padding: 24px 16px 4px; }
+  .brand h1 { font-size: 32px; font-weight: 800; letter-spacing: 3px; }
+  .brand .tag { color: #30857a; letter-spacing: 6px; font-size: 11px; font-weight: 600; margin-top: 6px; }
+  .tickerbar { display: flex; gap: 10px; justify-content: center; margin: 14px 0 20px; }
+  .tickerbar input { background: #111; border: 1px solid #333; color: #fff; font-size: 16px; padding: 10px 14px; border-radius: 10px; width: 170px; text-align: center; text-transform: uppercase; }
+  .tickerbar button { background: #30857a; color: #fff; border: none; font-size: 15px; font-weight: 700; padding: 10px 26px; border-radius: 10px; }
+  .split { display: flex; gap: 22px; max-width: 1400px; margin: 0 auto; padding: 0 20px 48px; align-items: flex-start; }
+  .left { flex: 0 0 65%; }
+  .left img { width: 100%; display: block; border-radius: 12px; border: 1px solid #222; }
+  .right { flex: 1; position: sticky; top: 20px; background: #0b0e13; border: 1px solid #1c232e; border-radius: 14px; padding: 24px; }
+  .right .verdict { font-size: 20px; font-weight: 800; margin-bottom: 4px; }
+  .right .verdict .b { color: #f87171; }
+  .right .sub { color: #888; font-size: 13px; margin-bottom: 18px; }
+  .row { display: flex; justify-content: space-between; padding: 10px 0; border-bottom: 1px solid #1a212c; font-size: 14.5px; }
+  .row .k { color: #888; }
+  .row .v { font-weight: 700; }
+  .v.red { color: #f87171; } .v.green { color: #4ade80; }
+  .sugg { margin-top: 18px; background: rgba(250,204,21,.07); border: 1px solid rgba(250,204,21,.4); border-radius: 10px; padding: 14px 16px; }
+  .sugg .kicker { color: #facc15; font-size: 11px; font-weight: 800; letter-spacing: 2px; margin-bottom: 6px; }
+  .sugg .big { font-size: 19px; font-weight: 800; }
+  .sugg p { color: #aaa; font-size: 13px; margin-top: 6px; line-height: 1.5; }
+  .fine { color: #555; font-size: 11.5px; margin-top: 14px; }
+</style></head><body>
+  <div class="brand"><h1>SPY BEFORE YOU BUY</h1><div class="tag">WAIT. CONFIRM. EXECUTE.</div></div>
+  <div class="tickerbar"><input value="IREN" readonly><button>Generate</button></div>
+  <div class="split">
+    <div class="left"><img src="assets/iren-heatmap.png" alt="IREN GEX heatmap"></div>
+    <div class="right">
+      <div class="verdict">$IREN <span class="b">BEARISH</span></div>
+      <div class="sub">Put side dominates - $26.67</div>
+      <div class="row"><span class="k">Put wall</span><span class="v red">$25 (-$4.6M)</span></div>
+      <div class="row"><span class="k">Call wall</span><span class="v green">$32 ($1.3M)</span></div>
+      <div class="row"><span class="k">Net gamma</span><span class="v red">-$11.8M</span></div>
+      <div class="row"><span class="k">Price position</span><span class="v">Between walls</span></div>
+      <div class="sugg">
+        <div class="kicker">MAP POINTS TO</div>
+        <div class="big">$25 puts / Dec 18</div>
+        <p>Heaviest put gamma sits at the $25 wall; biggest expiry pile is Dec 18.</p>
+      </div>
+      <p class="fine">Not financial advice - for education only.</p>
+    </div>
+  </div>
+</body></html>

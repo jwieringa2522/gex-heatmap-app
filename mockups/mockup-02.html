@@ -1,0 +1,46 @@
+<!DOCTYPE html>
+<html lang="en"><head><meta charset="utf-8">
+<meta name="viewport" content="width=device-width, initial-scale=1">
+<title>Mockup 02 - Map Points To play card</title>
+<style>
+  * { box-sizing: border-box; margin: 0; padding: 0; }
+  body { background: #000; color: #fff; font-family: -apple-system, BlinkMacSystemFont, 'Segoe UI', Roboto, sans-serif; }
+  .wrap { max-width: 1180px; margin: 0 auto; padding: 0 20px 48px; text-align: center; }
+  .brand { padding: 26px 16px 6px; }
+  .brand h1 { font-size: 34px; font-weight: 800; letter-spacing: 3px; }
+  .brand .tag { color: #30857a; letter-spacing: 6px; font-size: 11px; font-weight: 600; margin-top: 6px; }
+  .tickerbar { display: flex; gap: 10px; justify-content: center; margin: 16px 0 20px; }
+  .tickerbar input { background: #111; border: 1px solid #333; color: #fff; font-size: 16px; padding: 10px 14px; border-radius: 10px; width: 170px; text-align: center; text-transform: uppercase; }
+  .tickerbar button { background: #30857a; color: #fff; border: none; font-size: 15px; font-weight: 700; padding: 10px 26px; border-radius: 10px; }
+  .hm { width: 100%; display: block; border-radius: 12px; border: 1px solid #222; }
+  .play { background: linear-gradient(180deg, #10151c, #0b0e13); border: 1px solid #facc15; border-radius: 16px; padding: 26px 28px; margin: 26px auto 0; max-width: 760px; text-align: left; }
+  .play .kicker { color: #facc15; font-size: 12px; font-weight: 800; letter-spacing: 3px; margin-bottom: 10px; }
+  .play .big { font-size: 30px; font-weight: 800; margin-bottom: 10px; }
+  .play .big .put { color: #f87171; }
+  .play p { color: #ccc; font-size: 15px; line-height: 1.6; }
+  .play .why { margin-top: 12px; padding-top: 12px; border-top: 1px solid #222; color: #999; font-size: 14px; }
+  .read { max-width: 760px; margin: 22px auto 0; text-align: left; background: #0b0e13; border: 1px solid #1c232e; border-radius: 12px; padding: 20px 24px; }
+  .read h3 { font-size: 13px; color: #30857a; letter-spacing: 2px; margin-bottom: 10px; }
+  .read p { font-size: 14.5px; line-height: 1.7; color: #ddd; margin-bottom: 8px; }
+  .fine { color: #555; font-size: 12px; margin-top: 14px; text-align: center; }
+</style></head><body>
+<div class="wrap">
+  <div class="brand"><h1>SPY BEFORE YOU BUY</h1><div class="tag">WAIT. CONFIRM. EXECUTE.</div></div>
+  <div class="tickerbar"><input value="IREN" readonly><button>Generate</button></div>
+  <img class="hm" src="assets/iren-heatmap.png" alt="IREN GEX heatmap">
+  <div class="play">
+    <div class="kicker">MAP POINTS TO</div>
+    <div class="big"><span class="put">$25 puts</span> / Dec 18 expiry</div>
+    <p>IREN looks <b>BEARISH</b> right now. The $25 strike holds -$4.6M of put gamma - the heaviest magnet on the map - and the biggest put concentration expires Dec 18.</p>
+    <div class="why">Why this strike and date: the yellow cell on the heatmap marks the single biggest put-gamma expiry pile at the put wall.</div>
+  </div>
+  <div class="read">
+    <h3>QUICK READ</h3>
+    <p>- Put wall $25 (-$4.6M) vs call wall $32 ($1.3M) - heavier magnet below</p>
+    <p>- Price $26.67 sits between the walls; most of the $35 put gamma expires Dec 18</p>
+    <p>- Net gamma -$11.8M (negative) - put side winning, bigger swings</p>
+    <p>- Lean: BEARISH (favors puts) - put side dominates</p>
+  </div>
+  <p class="fine">Not financial advice - for education only.</p>
+</div>
+</body></html>

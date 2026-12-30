@@ -1,0 +1,37 @@
+<!DOCTYPE html>
+<html lang="en"><head><meta charset="utf-8">
+<meta name="viewport" content="width=device-width, initial-scale=1">
+<title>Mockup 05 - 1-2-3 walkthrough</title>
+<style>
+  * { box-sizing: border-box; margin: 0; padding: 0; }
+  body { background: #000; color: #fff; font-family: -apple-system, BlinkMacSystemFont, 'Segoe UI', Roboto, sans-serif; }
+  .wrap { max-width: 1180px; margin: 0 auto; padding: 0 20px 48px; text-align: center; }
+  .brand { padding: 24px 16px 4px; }
+  .brand h1 { font-size: 32px; font-weight: 800; letter-spacing: 3px; }
+  .brand .tag { color: #30857a; letter-spacing: 6px; font-size: 11px; font-weight: 600; margin-top: 6px; }
+  .tickerbar { display: flex; gap: 10px; justify-content: center; margin: 14px 0 20px; }
+  .tickerbar input { background: #111; border: 1px solid #333; color: #fff; font-size: 16px; padding: 10px 14px; border-radius: 10px; width: 170px; text-align: center; text-transform: uppercase; }
+  .tickerbar button { background: #30857a; color: #fff; border: none; font-size: 15px; font-weight: 700; padding: 10px 26px; border-radius: 10px; }
+  .hm { width: 100%; display: block; border-radius: 12px; border: 1px solid #222; }
+  .steps { display: grid; grid-template-columns: repeat(3, 1fr); gap: 16px; margin-top: 24px; text-align: left; }
+  .step { background: #0b0e13; border: 1px solid #1c232e; border-radius: 14px; padding: 22px; }
+  .step .n { width: 34px; height: 34px; border-radius: 50%; background: #30857a; color: #fff; font-weight: 800; display: flex; align-items: center; justify-content: center; font-size: 17px; margin-bottom: 12px; }
+  .step h4 { font-size: 15px; margin-bottom: 8px; letter-spacing: .5px; }
+  .step p { color: #bbb; font-size: 14px; line-height: 1.6; }
+  .step.hl { border-color: #facc15; }
+  .step.hl .n { background: #facc15; color: #000; }
+  .step.hl p b { color: #facc15; }
+  .fine { color: #555; font-size: 12px; margin-top: 18px; }
+</style></head><body>
+<div class="wrap">
+  <div class="brand"><h1>SPY BEFORE YOU BUY</h1><div class="tag">WAIT. CONFIRM. EXECUTE.</div></div>
+  <div class="tickerbar"><input value="IREN" readonly><button>Generate</button></div>
+  <img class="hm" src="assets/iren-heatmap.png" alt="IREN GEX heatmap">
+  <div class="steps">
+    <div class="step"><div class="n">1</div><h4>FIND THE WALLS</h4><p>Big money clusters at two strikes: the <b style="color:#f87171">$25 put wall</b> (-$4.6M) below and the <b style="color:#4ade80">$32 call wall</b> ($1.3M) above. The put wall is 3x heavier - that is the magnet.</p></div>
+    <div class="step"><div class="n">2</div><h4>SEE WHERE PRICE SITS</h4><p>IREN trades at <b>$26.67</b>, right between the walls but closer to the heavy put wall. Net gamma is <b>-$11.8M</b>, so the put side is winning and swings get bigger.</p></div>
+    <div class="step hl"><div class="n">3</div><h4>THE TRADE THE MAP POINTS TO</h4><p><b>$25 puts expiring Dec 18.</b> That strike holds the heaviest put gamma on the map, and Dec 18 holds the biggest expiry pile. Verdict: <b>BEARISH</b>.</p></div>
+  </div>
+  <p class="fine">Not financial advice - for education only.</p>
+</div>
+</body></html>
