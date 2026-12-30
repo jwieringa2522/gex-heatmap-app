@@ -900,6 +900,23 @@ def _sub_by_invite_code(code):
         c = (invite or "").split("https://t.me/+", 1)[-1]
         if c and c == code:
             return {"email": email, "plan": plan, "status": status}
+    # X subscribers are not in site_subs: their mirror rows carry the
+    # same personal code (site_sync pushes it from the roster). An
+    # active X row resolves to the synthetic identity "x:<handle>",
+    # which the Discord role sync maps to the X Subscriber role.
+    try:
+        con = _db()
+        try:
+            row = con.execute(
+                "SELECT handle, status FROM x_subs WHERE code=?",
+                (code,)).fetchone()
+        finally:
+            con.close()
+    except Exception:
+        row = None
+    if row and (row[1] or "") == "active":
+        return {"email": "x:" + row[0].strip().lower(),
+                "plan": "X", "status": "active"}
     return None
 
 
@@ -1642,7 +1659,8 @@ def _subs_db():
     # a redeploy wipes the mirror and the next sync refills it.
     con.execute("""CREATE TABLE IF NOT EXISTS x_subs(
         handle TEXT PRIMARY KEY, status TEXT, tg_username TEXT,
-        created_at TEXT, joined_at TEXT, updated_ts REAL)""")
+        created_at TEXT, joined_at TEXT, updated_ts REAL,
+        code TEXT)""")
     # TradingView grant mirror for the owner dashboard (Nov 2 2026).
     # Grants are executed by hand through Justin's TradingView (no TV
     # API), so the record of who holds what lives in a small VM file
@@ -3498,13 +3516,14 @@ def stripe_telegram_status(payload: dict, key: str = ""):
                     continue
                 con.execute(
                     """INSERT INTO x_subs(handle, status, tg_username,
-                           created_at, joined_at, updated_ts)
-                       VALUES(?,?,?,?,?,?)""",
+                           created_at, joined_at, updated_ts, code)
+                       VALUES(?,?,?,?,?,?,?)""",
                     (handle, (x.get("status") or "")[:32],
                      (x.get("tg_username") or "")[:64] or None,
                      (x.get("created_at") or "")[:32] or None,
                      (x.get("joined_at") or "")[:32] or None,
-                     time.time()))
+                     time.time(),
+                     (x.get("code") or "")[:64] or None))
                 nx += 1
         ng = None
         if tv_grants is not None:
