@@ -920,8 +920,11 @@ async def discord_claim_accept(code: str, request: Request):
     sub = _sub_by_invite_code(code) if CODE_RE.match(code) else None
     if not sub:
         return HTMLResponse("Invalid link.", status_code=404)
-    form = await request.form()
-    uname = str(form.get("discord_username") or "").strip()
+    # Parse the urlencoded body by hand: request.form() needs the
+    # python-multipart package, which this app does not ship.
+    raw = (await request.body()).decode("utf-8", "replace")
+    form = urllib.parse.parse_qs(raw)
+    uname = (form.get("discord_username") or [""])[0].strip()
     if not USERNAME_RE.match(uname):
         return HTMLResponse(
             "That Discord username does not look right - go back and "
