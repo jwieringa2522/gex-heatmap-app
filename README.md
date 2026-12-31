@@ -19,6 +19,34 @@ Quota: 100 fresh heatmaps per rolling 7 days per Telegram user (SQLite).
 Every build is logged (tg id, username, ticker, time) in `usage.db`.
 Chain cache: 15 min per ticker (`cache/`). Data: free CBOE delayed ~15 min.
 
+## Claim-link permanence (Dec 31, 2026)
+
+A member's personal invite link IS their claim code, so the link
+must never change. The durable copy now lives on Stripe: whenever
+an invite is minted, restored from the VM mirror, or set by a plan
+switch, the app stamps it onto the Stripe customer metadata
+(`sbyb_invite`, via `_stamp_invite`). The boot self-heal restores
+`invite_link` from that stamp, so a redeploy rebuilds every row
+with its ORIGINAL link and the end-of-heal `_ensure_invite` pass
+has nothing to re-mint (a fresh mint was the Dec 30 link-killer).
+Claim lookups that land while both subscriber tables are still
+empty wait for the boot heal (bounded, `_HEAL_DONE`) instead of
+404ing. X-subscriber codes stay durable in the VM roster and are
+re-pushed by site_sync after a wipe, same as before.
+
+## Discord claim-link lock (Dec 31, 2026)
+
+Personal claim links (`/discord-claim/<code>`) lock after the
+first successful claim: when the VM role-sync bridge has linked a
+member's Discord account it pushes the lock here (keyed
+`POST /discord/claims/lock`), and the claim page, typed accept
+and Discord sign-in paths then refuse new claims for that code.
+A recorded-but-unprocessed (pending) claim never locks. Staff
+reset is `POST /discord/claims/unlock` **plus** the bridge-side
+unlink - full procedure in the discord-bot README, "Claim-link
+lock and staff reset". Tests: `.venv/bin/python -m unittest
+discover -s tests` (runs against a throwaway copy of the app).
+
 ## Run locally
 
 ```bash

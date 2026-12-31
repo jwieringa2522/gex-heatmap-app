@@ -75,6 +75,11 @@ TICKER_RE = re.compile(r"^[A-Z]{1,6}(\.[A-Z])?$")
 
 BUILD_LOCK = threading.Lock()
 signer = URLSafeSerializer(SESSION_SECRET)
+# Set when the boot-time subscription self-heal has finished (or
+# given up) in this process. Claim-code lookups that find completely
+# empty subscriber tables wait on it briefly instead of 404ing a
+# good link during the post-redeploy rebuild window.
+_HEAL_DONE = threading.Event()
 app = FastAPI(title="SBYB GEX Heatmap")
 
 
@@ -898,7 +903,7 @@ email and I will sort it out.</p>
 USERNAME_RE = re.compile(r"^[A-Za-z0-9._-]{2,40}$")
 
 
-def _sub_by_invite_code(code):
+def _lookup_invite_code(code):
     """The site_subs row whose personal invite link carries this
     code, or None. The code is the member's proof of subscription,
     same as at the /agree gate."""
@@ -933,10 +938,55 @@ def _sub_by_invite_code(code):
     return None
 
 
+def _subs_tables_empty():
+    """True only when BOTH subscriber tables are completely empty -
+    the signature of a fresh boot on a wiped database. Any error
+    reads as not-empty, so a lookup never waits on a broken DB."""
+    try:
+        con = _subs_db()
+        try:
+            n = con.execute(
+                "SELECT COUNT(*) FROM site_subs").fetchone()[0]
+            if n:
+                return False
+            try:
+                m = con.execute(
+                    "SELECT COUNT(*) FROM x_subs").fetchone()[0]
+            except Exception:
+                m = 0
+            return m == 0
+        finally:
+            con.close()
+    except Exception:
+        return False
+
+
+def _sub_by_invite_code(code):
+    """Resolve a personal claim/agree code to its subscriber, or
+    None. Post-redeploy guard (Dec 31, 2026): the local database
+    wipes on every deploy and the boot self-heal rebuilds it from
+    Stripe, but that takes seconds - a member opening their link
+    inside that window used to get a 404 on a perfectly good link.
+    When both subscriber tables are still completely empty and the
+    heal has not finished, wait for it (bounded) and look again.
+    A code that matches nobody after the heal is a plain None,
+    exactly as before."""
+    res = _lookup_invite_code(code)
+    if (res is not None or _HEAL_DONE.is_set()
+            or not STRIPE_SECRET_KEY or SBYB_TEST_MODE):
+        return res
+    if _subs_tables_empty():
+        _HEAL_DONE.wait(timeout=25)
+        res = _lookup_invite_code(code)
+    return res
+
+
 @app.get("/discord-claim/{code}", response_class=HTMLResponse)
 def discord_claim_page(code: str):
     if not CODE_RE.match(code) or not _sub_by_invite_code(code):
         return HTMLResponse("Invalid link.", status_code=404)
+    if _claim_lock(code):
+        return HTMLResponse(CLAIM_LOCKED_PAGE, headers=NO_STORE)
     try:
         with open(DISC_PATH) as f:
             body = _md_to_html(f.read())
@@ -950,6 +1000,11 @@ async def discord_claim_accept(code: str, request: Request):
     sub = _sub_by_invite_code(code) if CODE_RE.match(code) else None
     if not sub:
         return HTMLResponse("Invalid link.", status_code=404)
+    if _claim_lock(code):
+        # Already claimed and linked: a typed re-claim from anyone
+        # (including a second person holding a shared link) is
+        # refused - nothing is recorded.
+        return HTMLResponse(CLAIM_LOCKED_PAGE, headers=NO_STORE)
     # Parse the urlencoded body by hand: request.form() needs the
     # python-multipart package, which this app does not ship.
     raw = (await request.body()).decode("utf-8", "replace")
@@ -990,6 +1045,75 @@ def _ensure_claims_table(con):
         con.execute("ALTER TABLE discord_claims ADD COLUMN discord_id TEXT")
 
 
+# ---------- claim lock (Dec 31, 2026, Justin's order) ----------
+# A personal claim link LOCKS once it has done its job: when the VM
+# role sync has processed a claim for a code (the member's Discord
+# account is linked and roles granted), it pushes the lock here via
+# the keyed POST /discord/claims/lock below, and from then on this
+# app refuses every new claim for that code - the page, the typed
+# accept and the Discord sign-in path all stop at CLAIM_LOCKED_PAGE,
+# and an OAuth finish for a DIFFERENT Discord ID is denied. A claim
+# that is merely recorded here is NOT a lock: a typed claim whose
+# username matched nobody stays pending in the bridge, no lock is
+# pushed, and the member can reopen the same link and fix it (that
+# retry path is load-bearing - several members needed it on Dec 30).
+# The lock lives in this app's DB, which wipes on redeploy; the
+# bridge's own link store on the VM is the durable half and ignores
+# re-claims for already-linked codes even if this lock is gone, and
+# it re-pushes the lock the next time it sees the claim. Staff
+# reset: keyed POST /discord/claims/unlock plus the bridge unlink
+# (see discord-bot README, "Claim-link lock and staff reset").
+CLAIM_LOCKED_PAGE = """<!DOCTYPE html><html><head><meta charset="utf-8">
+<meta name="viewport" content="width=device-width, initial-scale=1">
+<title>Spy Before You Buy - Link already used</title>
+<style>
+body{background:#000;color:#e8ecf1;font-family:-apple-system,BlinkMacSystemFont,'Segoe UI',Roboto,sans-serif;margin:0;padding:24px 16px;}
+.wrap{max-width:760px;margin:0 auto;}
+.brand{color:#30857a;font-weight:800;letter-spacing:2px;font-size:13px;text-align:center;margin-bottom:4px;}
+.tagline{color:#8b94a3;font-size:11px;letter-spacing:3px;text-align:center;margin-bottom:28px;}
+p,li{font-size:14px;line-height:1.65;color:#c9d1d9;}
+a{color:#30857a;}
+</style></head><body><div class="wrap">
+<div class="brand">SPY BEFORE YOU BUY</div>
+<div class="tagline">WAIT. CONFIRM. EXECUTE.</div>
+<h1>This link has already been used</h1>
+<p>Your paid Discord access has already been claimed with this link,
+so it cannot be used to claim again - that keeps your access yours.</p>
+<p>If you just claimed, you are all set: your channels switch on
+within about 15 minutes of claiming.</p>
+<p>If you did not claim this link, or you have changed Discord
+accounts and need to claim again, reply to your welcome email and
+I will sort it out.</p>
+</div></body></html>
+"""
+
+
+def _ensure_claim_locks_table(con):
+    con.execute("""CREATE TABLE IF NOT EXISTS discord_claim_locks
+                   (code TEXT PRIMARY KEY, email TEXT,
+                    discord_id TEXT, discord_username TEXT,
+                    locked_ts REAL)""")
+
+
+def _claim_lock(code):
+    """The lock row for a claim code, or None. A lock exists only
+    for codes the bridge has successfully linked - never for a
+    claim that is still pending."""
+    con = _db()
+    try:
+        _ensure_claim_locks_table(con)
+        row = con.execute(
+            "SELECT code, email, discord_id, discord_username, "
+            "locked_ts FROM discord_claim_locks WHERE code=?",
+            (code,)).fetchone()
+    finally:
+        con.close()
+    if row is None:
+        return None
+    return {"code": row[0], "email": row[1], "discord_id": row[2],
+            "discord_username": row[3], "locked_ts": row[4]}
+
+
 @app.post("/discord-claim/{code}/oauth")
 def discord_claim_oauth(code: str):
     """Agree + sign in with Discord instead of typing a username.
@@ -1003,6 +1127,8 @@ def discord_claim_oauth(code: str):
     sub = _sub_by_invite_code(code) if CODE_RE.match(code) else None
     if not sub:
         return HTMLResponse("Invalid link.", status_code=404)
+    if _claim_lock(code):
+        return HTMLResponse(CLAIM_LOCKED_PAGE, headers=NO_STORE)
     if not (DISCORD_CLIENT_ID and DISCORD_CLIENT_SECRET and PUBLIC_URL):
         return HTMLResponse(
             "Discord sign-in is not switched on yet - go back and "
@@ -1050,6 +1176,69 @@ def discord_claims_list(key: str = ""):
         {"code": c, "email": e, "discord_username": u,
          "disc_hash": h, "ts": t, "discord_id": d or ""}
         for c, e, u, h, t, d in rows]}
+
+
+@app.post("/discord/claims/lock")
+def discord_claims_lock(payload: dict, key: str = ""):
+    """Keyed: the VM role sync reports a claim as PROCESSED - the
+    member's Discord account is now linked - and the code locks.
+    First lock wins: a lock naming a different Discord ID than the
+    one on file is reported as a conflict and never overwrites.
+    Same key guard as /discord/claims."""
+    if not _key_ok(key):
+        return JSONResponse({"detail": "not found"}, status_code=404)
+    code = str(payload.get("code") or "")
+    discord_id = str(payload.get("discord_id") or "")
+    if not code or not discord_id:
+        return JSONResponse(
+            {"detail": "code and discord_id required"},
+            status_code=400)
+    existing = _claim_lock(code)
+    if existing and str(existing.get("discord_id") or "") != discord_id:
+        return {"locked": True, "conflict": True,
+                "discord_id": existing.get("discord_id")}
+    con = _db()
+    try:
+        _ensure_claim_locks_table(con)
+        con.execute(
+            "INSERT INTO discord_claim_locks (code, email, "
+            "discord_id, discord_username, locked_ts) VALUES "
+            "(?,?,?,?,?) ON CONFLICT(code) DO UPDATE SET "
+            "email=excluded.email, discord_id=excluded.discord_id, "
+            "discord_username=excluded.discord_username, "
+            "locked_ts=excluded.locked_ts",
+            (code, str(payload.get("email") or ""), discord_id,
+             str(payload.get("discord_username") or ""), time.time()))
+        con.commit()
+    finally:
+        con.close()
+    return {"locked": True, "conflict": False,
+            "discord_id": discord_id}
+
+
+@app.post("/discord/claims/unlock")
+def discord_claims_unlock(payload: dict, key: str = ""):
+    """Keyed staff reset: drop a code's claim lock so the member can
+    claim again (wrong Discord account linked, member changed
+    accounts). Pair this with the bridge-side unlink - the VM link
+    store is the durable half of the lock, so unlocking here alone
+    does not re-open the link. Same key guard as /discord/claims."""
+    if not _key_ok(key):
+        return JSONResponse({"detail": "not found"}, status_code=404)
+    code = str(payload.get("code") or "")
+    if not code:
+        return JSONResponse({"detail": "code required"},
+                            status_code=400)
+    con = _db()
+    try:
+        _ensure_claim_locks_table(con)
+        cur = con.execute(
+            "DELETE FROM discord_claim_locks WHERE code=?", (code,))
+        con.commit()
+        removed = cur.rowcount > 0
+    finally:
+        con.close()
+    return {"locked": False, "removed": removed}
 
 
 # ---------- routes ----------
@@ -1330,6 +1519,21 @@ def _finish_claim(request: Request, payload: dict, me: dict):
         return _discord_deny(
             "The terms changed while you were signing in. Open your "
             "personal link and tap the Discord button again.")
+    lock = _claim_lock(code)
+    if lock:
+        # Belt and braces for a sign-in started before the lock
+        # landed: the same Discord account finishing its own claim
+        # is harmless (the bridge already linked it); a DIFFERENT
+        # account is denied and nothing is recorded.
+        if str(lock.get("discord_id") or "") != str(me.get("id") or ""):
+            return _discord_deny(
+                "This link has already been used to claim access "
+                "with a different Discord account. If that was not "
+                "you, reply to your welcome email and I will sort "
+                "it out.")
+        resp = HTMLResponse(CLAIM_DONE_PAGE, headers=NO_STORE)
+        resp.delete_cookie("sbyb_dc_state")
+        return resp
     ip = (request.headers.get("x-forwarded-for", "").split(",")[0].strip()
           or (request.client.host if request.client else ""))
     con = _db()
@@ -1844,6 +2048,35 @@ def _make_site_invite(email: str):
         return None
 
 
+def _stamp_invite(con, email, invite):
+    """Best-effort (Dec 31, 2026): stamp the member's personal
+    invite link onto their Stripe customer metadata (sbyb_invite) -
+    the same durable store the boot self-heal already restores the
+    TradingView username, referral state and identity flags from.
+    The local database wipes on every redeploy; with the invite on
+    Stripe, the self-heal rebuilds the row with the ORIGINAL link,
+    so a claim link that has already been sent can never die or
+    silently change codes. Called whenever an invite is minted,
+    restored from the VM mirror, or set by a plan switch. Never
+    raises - a stamp failure must not break checkout, self-heal or
+    invite repair."""
+    if not STRIPE_SECRET_KEY or SBYB_TEST_MODE or not invite:
+        return
+    row = con.execute(
+        "SELECT stripe_customer_id FROM site_subs WHERE email=?",
+        (email,)).fetchone()
+    cid = row[0] if row else None
+    if not cid:
+        return
+    try:
+        _stripe_post(f"customers/{cid}",
+                     {"metadata[sbyb_invite]": invite})
+        print(f"[stripe] invite stamped for {email}", flush=True)
+    except Exception as e:
+        print(f"[stripe] invite stamp failed for {email}: {e}",
+              flush=True)
+
+
 def _ensure_invite(con, email):
     """Mint and store a Telegram invite for a subscriber who should
     have one but does not - a checkout-time mint can fail silently
@@ -1866,6 +2099,7 @@ def _ensure_invite(con, email):
             "UPDATE site_subs SET invite_link=?, updated_ts=? "
             "WHERE email=?", (invite, time.time(), email))
         _set_invoice_footer(con, email, invite)
+        _stamp_invite(con, email, invite)
     return invite
 
 
@@ -2039,6 +2273,8 @@ def _on_checkout_completed(con, obj):
     print(f"[stripe] checkout completed: {email} plan={plan} "
           f"status={status} session={obj.get('id')} "
           f"invite={'yes' if invite else 'NO'}", flush=True)
+    if invite:
+        _stamp_invite(con, email, invite)
     # One card, one subscription (Nov 14 2026): register this
     # checkout's card, or kill the subscription on a clash - before
     # anything else (attribution, trial stamps, Lifetime handling)
@@ -2160,6 +2396,7 @@ def _on_subscription_updated(con, obj):
                 con.execute(
                     "UPDATE site_subs SET invite_link=? WHERE email=?",
                     (invite, email))
+                _stamp_invite(con, email, invite)
             con.execute(
                 "UPDATE site_subs SET plan=? WHERE email=?",
                 (new_plan, email))
@@ -6277,6 +6514,12 @@ def stripe_restore_sub(payload: dict, key: str = ""):
         row = con.execute(
             f"SELECT {','.join(cols)} FROM site_subs WHERE email=?",
             (email,)).fetchone()
+        if row and row[6]:
+            # Propagate the mirror's canonical invite onto Stripe
+            # (sbyb_invite) so the boot self-heal can restore this
+            # exact link after any future wipe, even before the
+            # next mirror push lands.
+            _stamp_invite(con, email, row[6])
     finally:
         con.close()
     return dict(zip(cols, row))
@@ -6954,6 +7197,7 @@ def _self_heal_subs():
     back through /stripe/restore-sub after a wipe). Never raises:
     a Stripe outage must not stop the app from booting."""
     if not STRIPE_SECRET_KEY or SBYB_TEST_MODE:
+        _HEAL_DONE.set()
         return
     try:
         subs, cursor = [], None
@@ -7037,6 +7281,18 @@ def _self_heal_subs():
                              (sub.get("metadata") or {})):
                     merged_meta.update(_src)
                 tv_restore = _norm_tv(merged_meta.get("sbyb_tv"))
+                # The personal invite link is stamped on the
+                # customer too (sbyb_invite, written by
+                # _stamp_invite whenever an invite is minted,
+                # restored or pushed). Restoring it here is what
+                # makes a member's claim link survive a redeploy:
+                # the rebuilt row carries the ORIGINAL link, so
+                # _ensure_invite below has nothing to re-mint and
+                # an already-sent link can never silently change.
+                inv_restore = merged_meta.get("sbyb_invite") or None
+                if inv_restore and not str(inv_restore).startswith(
+                        "https://t.me/+"):
+                    inv_restore = None
                 sub_created = sub.get("created") or now
                 # Referral state rides the same metadata rails:
                 # by/state/charge on the friend's subscription,
@@ -7110,6 +7366,9 @@ def _self_heal_subs():
                              site_subs.canceled_ts),
                          cancel_at_period_end=
                              excluded.cancel_at_period_end,
+                         invite_link=COALESCE(
+                             site_subs.invite_link,
+                             excluded.invite_link),
                          tv_username=COALESCE(
                              site_subs.tv_username,
                              excluded.tv_username),
@@ -7142,7 +7401,8 @@ def _self_heal_subs():
                              excluded.ref_note),
                          updated_ts=excluded.updated_ts""",
                     (email, plan, row_status, customer.get("id"),
-                     row_sub_id, None, None, period_end, sub_created,
+                     row_sub_id, None, inv_restore, period_end,
+                     sub_created,
                      now, tv_restore, meta_welcomed,
                      sub.get("canceled_at"),
                      1 if sub.get("cancel_at_period_end") else 0,
@@ -7264,8 +7524,10 @@ def _self_heal_subs():
         print(f"[stripe] self-heal: {len(subs)} subscriptions seen, "
               f"{len(winners)} unique emails, {healed} rows upserted",
               flush=True)
+        _HEAL_DONE.set()
     except Exception as e:
         print(f"[stripe] self-heal failed: {e}", flush=True)
+        _HEAL_DONE.set()
 
 
 # ---------- cancel-save flow (Justin's order, Nov 14 2026) ----------
