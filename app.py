@@ -875,6 +875,57 @@ CLAIM_PAGE = AGREE_PAGE.replace(
     'Or type your username in the box below instead.</p></div>'
     '<form method="post" action="/discord-claim/__CODE__/accept">')
 
+# X subscribers claim with Discord sign-in ONLY (Dec 31, 2026,
+# Justin's order): an X handle and a Discord username are different
+# names on different platforms, so a typed username can never prove
+# the Discord account belongs to the X subscriber - the mismatch
+# guessing is what kept mis-linking X members. The X claim page
+# therefore carries ONLY the "I agree - sign in with Discord"
+# button (the OAuth form replaces the agree bar outright - there
+# is no username box and no /accept form on the page at all), and
+# the typed /accept route refuses X codes outright (see
+# discord_claim_accept). Website subscribers keep both routes.
+CLAIM_PAGE_X = AGREE_PAGE.replace(
+    '<form method="post" action="/agree/__CODE__/accept">\n'
+    '<button type="submit">Yes, I fully understand and '
+    'agree</button>\n</form>',
+    '<form method="post" action="/discord-claim/__CODE__/oauth">\n'
+    '<button type="submit" style="background:#5865F2">I agree - '
+    'sign in with Discord</button>\n</form>').replace(
+    "If you do not agree, close this page and do not enter the channel.",
+    "If you do not agree, close this page and do not enter the server.").replace(
+    "WAIT. CONFIRM. EXECUTE.</div>",
+    "WAIT. CONFIRM. EXECUTE.</div>"
+    '<p style="text-align:center">This page turns on your paid '
+    "Discord channels. Read the terms, then tap the Discord "
+    "sign-in button at the bottom. Sign-in is required for X "
+    "subscribers - Discord itself confirms the account is yours, "
+    "so your channels switch on first try, within about "
+    "15 minutes.</p>")
+
+CLAIM_SIGNIN_REQUIRED_PAGE = """<!DOCTYPE html><html><head><meta charset="utf-8">
+<meta name="viewport" content="width=device-width, initial-scale=1">
+<title>Spy Before You Buy - Sign in with Discord</title>
+<style>
+body{background:#000;color:#e8ecf1;font-family:-apple-system,BlinkMacSystemFont,'Segoe UI',Roboto,sans-serif;margin:0;padding:24px 16px;}
+.wrap{max-width:760px;margin:0 auto;}
+.brand{color:#30857a;font-weight:800;letter-spacing:2px;font-size:13px;text-align:center;margin-bottom:4px;}
+.tagline{color:#8b94a3;font-size:11px;letter-spacing:3px;text-align:center;margin-bottom:28px;}
+p,li{font-size:14px;line-height:1.65;color:#c9d1d9;}
+a{color:#30857a;}
+</style></head><body><div class="wrap">
+<div class="brand">SPY BEFORE YOU BUY</div>
+<div class="tagline">WAIT. CONFIRM. EXECUTE.</div>
+<h1>Sign in with Discord to claim</h1>
+<p>X subscribers claim with the Discord sign-in button only -
+typing a username is not accepted, because a typed name cannot
+prove the Discord account is yours. Nothing was recorded from
+that attempt.</p>
+<p><a href="/discord-claim/__CODE__">Go back to your claim page</a>
+and tap "I agree - sign in with Discord".</p>
+</div></body></html>
+"""
+
 CLAIM_DONE_PAGE = """<!DOCTYPE html><html><head><meta charset="utf-8">
 <meta name="viewport" content="width=device-width, initial-scale=1">
 <title>Spy Before You Buy - Claim received</title>
@@ -983,7 +1034,8 @@ def _sub_by_invite_code(code):
 
 @app.get("/discord-claim/{code}", response_class=HTMLResponse)
 def discord_claim_page(code: str):
-    if not CODE_RE.match(code) or not _sub_by_invite_code(code):
+    sub = _sub_by_invite_code(code) if CODE_RE.match(code) else None
+    if not sub:
         return HTMLResponse("Invalid link.", status_code=404)
     if _claim_lock(code):
         return HTMLResponse(CLAIM_LOCKED_PAGE, headers=NO_STORE)
@@ -992,7 +1044,11 @@ def discord_claim_page(code: str):
             body = _md_to_html(f.read())
     except OSError:
         return HTMLResponse("Terms unavailable - contact the owner.", status_code=500)
-    return HTMLResponse(CLAIM_PAGE.replace("__BODY__", body).replace("__CODE__", code), headers=NO_STORE)
+    # X subscribers get the sign-in-only page (no username box, no
+    # typed form); website subscribers get the full page as before.
+    page = CLAIM_PAGE_X if (sub.get("email") or "").startswith("x:") \
+        else CLAIM_PAGE
+    return HTMLResponse(page.replace("__BODY__", body).replace("__CODE__", code), headers=NO_STORE)
 
 
 @app.post("/discord-claim/{code}/accept", response_class=HTMLResponse)
@@ -1005,6 +1061,13 @@ async def discord_claim_accept(code: str, request: Request):
         # (including a second person holding a shared link) is
         # refused - nothing is recorded.
         return HTMLResponse(CLAIM_LOCKED_PAGE, headers=NO_STORE)
+    if (sub.get("email") or "").startswith("x:"):
+        # X subscribers: sign-in only (Dec 31, 2026). A typed claim
+        # for an X code is refused and NOTHING is recorded - the
+        # member claims via the Discord sign-in button instead.
+        return HTMLResponse(
+            CLAIM_SIGNIN_REQUIRED_PAGE.replace("__CODE__", code),
+            headers=NO_STORE)
     # Parse the urlencoded body by hand: request.form() needs the
     # python-multipart package, which this app does not ship.
     raw = (await request.body()).decode("utf-8", "replace")
@@ -1137,6 +1200,13 @@ def discord_claim_oauth(code: str):
     if _claim_lock(code):
         return HTMLResponse(CLAIM_LOCKED_PAGE, headers=NO_STORE)
     if not (DISCORD_CLIENT_ID and DISCORD_CLIENT_SECRET and PUBLIC_URL):
+        if (sub.get("email") or "").startswith("x:"):
+            # No typed fallback exists for X codes - never point an
+            # X subscriber at a route that would refuse them.
+            return HTMLResponse(
+                "Discord sign-in is not switched on yet - reply to "
+                "your welcome message and I will sort it out.",
+                status_code=503)
         return HTMLResponse(
             "Discord sign-in is not switched on yet - go back and "
             "type your username instead.", status_code=503)
