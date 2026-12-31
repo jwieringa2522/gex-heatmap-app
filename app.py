@@ -1081,6 +1081,13 @@ a{color:#30857a;}
 so it cannot be used to claim again - that keeps your access yours.</p>
 <p>If you just claimed, you are all set: your channels switch on
 within about 15 minutes of claiming.</p>
+<p>Already claimed? If the server is not in your Discord yet, join
+it here:</p>
+<p style="text-align:center;margin:18px 0">
+<a href="https://gex.spybeforeyoubuytrading.com/agree-discord/Ybz5mGVXpE"
+style="display:inline-block;background:#5865F2;color:#fff;border:0;
+border-radius:8px;padding:13px 26px;font-size:16px;font-weight:700;
+text-decoration:none">Join the Discord server</a></p>
 <p>If you did not claim this link, or you have changed Discord
 accounts and need to claim again, reply to your welcome email and
 I will sort it out.</p>
