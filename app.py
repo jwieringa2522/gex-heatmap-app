@@ -828,6 +828,63 @@ def agree_discord_accept(code: str, request: Request):
     return RedirectResponse(f"https://discord.gg/{code}", status_code=302, headers=NO_STORE)
 
 
+# ---------- free Discord funnel tracking (Dec 31, 2026) ----------
+# The website's free-join buttons point at /free-click?src=<page>
+# instead of straight at the gate: the click is logged (timestamp +
+# which button) and the visitor is bounced on to the disclaimer gate.
+# Gate completions are already logged in the agreements table as
+# "dc:<gate code>". GET /free-funnel (keyed) hands both series to the
+# VM, which mirrors them into the member board's FREE FUNNEL section -
+# the app DB wipes on redeploys, so the VM mirror is the durable copy.
+FREE_GATE_CODE = "Ybz5mGVXpE"
+_SRC_RE = re.compile(r"^[a-z0-9-]{1,20}$")
+
+
+@app.get("/free-click")
+def free_click(request: Request, src: str = "site"):
+    if not _SRC_RE.match(src or ""):
+        src = "site"
+    con = _db()
+    try:
+        con.execute("""CREATE TABLE IF NOT EXISTS free_clicks
+                       (ts REAL, src TEXT, ua TEXT)""")
+        con.execute(
+            "INSERT INTO free_clicks (ts, src, ua) VALUES (?,?,?)",
+            (time.time(), src,
+             request.headers.get("user-agent", "")[:300]))
+        con.commit()
+    finally:
+        con.close()
+    return RedirectResponse(f"/agree-discord/{FREE_GATE_CODE}",
+                            status_code=302, headers=NO_STORE)
+
+
+@app.get("/free-funnel")
+def free_funnel(key: str = ""):
+    """Keyed: the free-join funnel series - website button clicks and
+    disclaimer-gate completions (timestamps), oldest first, last 90
+    days. The VM mirrors these into the member board."""
+    if not _key_ok(key):
+        return JSONResponse({"detail": "not found"}, status_code=404)
+    since = time.time() - 90 * 86400
+    con = _db()
+    try:
+        con.execute("""CREATE TABLE IF NOT EXISTS free_clicks
+                       (ts REAL, src TEXT, ua TEXT)""")
+        con.execute("""CREATE TABLE IF NOT EXISTS agreements
+                       (code TEXT, ts REAL, ip TEXT, ua TEXT)""")
+        clicks = con.execute(
+            "SELECT ts, src FROM free_clicks WHERE ts >= ? ORDER BY ts",
+            (since,)).fetchall()
+        agrees = con.execute(
+            "SELECT ts FROM agreements WHERE code = ? AND ts >= ? "
+            "ORDER BY ts", ("dc:" + FREE_GATE_CODE, since)).fetchall()
+    finally:
+        con.close()
+    return {"clicks": [{"ts": t, "src": s} for t, s in clicks],
+            "agrees": [t for (t,) in agrees]}
+
+
 # ---------- subscriber Discord claim page ----------
 # The paid member's personal claim link: /discord-claim/<code>, where
 # <code> is the same personal code as their Telegram invite / agree
