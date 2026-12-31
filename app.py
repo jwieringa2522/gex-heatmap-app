@@ -5261,6 +5261,10 @@ Questions? Reply to this email or write to {SUPPORT_EMAIL} and I will get you so
 SpyBeforeYouBuy"""
         return WELCOME_SUBJECT, body
     code = (sub.get("invite_link") or "").split("https://t.me/+", 1)[-1]
+    invite = sub.get("invite_link") or ""
+    tg = (f"\nStep 5 - Telegram\nThe channel keeps running while everyone "
+          f"moves to Discord - this is your personal join link for it:\n"
+          f"{invite}\n" if invite else "")
     body = f"""Hi - thanks for joining SpyBeforeYouBuy. Your {plan} plan is active and your access is ready.{trial}
 
 If this landed in your spam or junk folder, move it to your inbox first - the links below will not work properly from spam.
@@ -5284,7 +5288,7 @@ They show up in TradingView under Indicators, then Invite-only scripts. I switch
 
 Step 4 - Put the GEX app on your phone
 Sign in with your subscription email - this email address. Then follow the iPhone / Samsung steps here: https://spybeforeyoubuytrading.com/gex-heatmap/#gex-app-install
-
+{tg}
 Questions? Reply to this email or write to {SUPPORT_EMAIL} and I will get you sorted.
 
 SpyBeforeYouBuy"""
