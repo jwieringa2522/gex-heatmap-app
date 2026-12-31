@@ -855,7 +855,20 @@ CLAIM_PAGE = AGREE_PAGE.replace(
     '<p style="text-align:center">This page turns on your paid Discord '
     "channels. Read the terms, put your Discord username in the box at "
     "the bottom, and tap agree. Your channels switch on within about "
-    "15 minutes.</p>")
+    "15 minutes.</p>").replace(
+    '<form method="post" action="/discord-claim/__CODE__/accept">',
+    '<div style="max-width:760px;margin:0 auto 16px;text-align:center">'
+    '<p style="font-size:14px;color:#c9d1d9">Easiest way - no typing, '
+    'no wrong usernames:</p>'
+    '<form method="post" action="/discord-claim/__CODE__/oauth">'
+    '<button type="submit" style="background:#5865F2;color:#fff;'
+    'border:0;border-radius:8px;padding:13px 26px;font-size:16px;'
+    'font-weight:700;cursor:pointer;width:100%">I agree - sign in '
+    'with Discord</button></form>'
+    '<p style="font-size:13px;color:#8b94a3">Discord tells us your '
+    'exact username, so your channels switch on first try. '
+    'Or type your username in the box below instead.</p></div>'
+    '<form method="post" action="/discord-claim/__CODE__/accept">')
 
 CLAIM_DONE_PAGE = """<!DOCTYPE html><html><head><meta charset="utf-8">
 <meta name="viewport" content="width=device-width, initial-scale=1">
@@ -957,16 +970,65 @@ async def discord_claim_accept(code: str, request: Request):
           or (request.client.host if request.client else ""))
     con = _db()
     try:
-        con.execute("""CREATE TABLE IF NOT EXISTS discord_claims
-                       (code TEXT, email TEXT, discord_username TEXT,
-                        disc_hash TEXT, ts REAL, ip TEXT)""")
+        _ensure_claims_table(con)
         con.execute(
-            "INSERT INTO discord_claims VALUES (?,?,?,?,?,?)",
+            "INSERT INTO discord_claims (code, email, discord_username,"
+            " disc_hash, ts, ip) VALUES (?,?,?,?,?,?)",
             (code, sub["email"], uname, d_hash, time.time(), ip))
         con.commit()
     finally:
         con.close()
     return HTMLResponse(CLAIM_DONE_PAGE, headers=NO_STORE)
+
+
+def _ensure_claims_table(con):
+    con.execute("""CREATE TABLE IF NOT EXISTS discord_claims
+                   (code TEXT, email TEXT, discord_username TEXT,
+                    disc_hash TEXT, ts REAL, ip TEXT)""")
+    cols = [r[1] for r in con.execute("PRAGMA table_info(discord_claims)")]
+    if "discord_id" not in cols:
+        con.execute("ALTER TABLE discord_claims ADD COLUMN discord_id TEXT")
+
+
+@app.post("/discord-claim/{code}/oauth")
+def discord_claim_oauth(code: str):
+    """Agree + sign in with Discord instead of typing a username.
+
+    The agreement is bound into a signed OAuth state token (claim
+    code + current disclaimer hash, 10-minute life) carried in the
+    same sbyb_dc_state cookie the login flow uses; the shared
+    /auth/discord/callback recognises the token and records the
+    claim with the member's exact Discord ID, so no username ever
+    has to be typed or matched."""
+    sub = _sub_by_invite_code(code) if CODE_RE.match(code) else None
+    if not sub:
+        return HTMLResponse("Invalid link.", status_code=404)
+    if not (DISCORD_CLIENT_ID and DISCORD_CLIENT_SECRET and PUBLIC_URL):
+        return HTMLResponse(
+            "Discord sign-in is not switched on yet - go back and "
+            "type your username instead.", status_code=503)
+    try:
+        with open(DISC_PATH) as f:
+            disc_text = f.read()
+    except OSError:
+        return HTMLResponse("Terms unavailable - contact the owner.",
+                            status_code=500)
+    d_hash = hashlib.sha256(disc_text.encode("utf-8")).hexdigest()
+    state = signer.dumps({"claim": code, "h": d_hash,
+                          "exp": time.time() + 600})
+    q = urllib.parse.urlencode({
+        "client_id": DISCORD_CLIENT_ID,
+        "redirect_uri": f"{PUBLIC_URL}/auth/discord/callback",
+        "response_type": "code",
+        "scope": "identify",
+        "state": state,
+    })
+    resp = RedirectResponse(
+        f"https://discord.com/oauth2/authorize?{q}", status_code=302)
+    resp.set_cookie("sbyb_dc_state", state, httponly=True,
+                    samesite="lax", max_age=600,
+                    secure=PUBLIC_URL.startswith("https://"))
+    return resp
 
 
 @app.get("/discord/claims")
@@ -978,17 +1040,16 @@ def discord_claims_list(key: str = ""):
         return JSONResponse({"detail": "not found"}, status_code=404)
     con = _db()
     try:
-        con.execute("""CREATE TABLE IF NOT EXISTS discord_claims
-                       (code TEXT, email TEXT, discord_username TEXT,
-                        disc_hash TEXT, ts REAL, ip TEXT)""")
+        _ensure_claims_table(con)
         rows = con.execute(
-            "SELECT code, email, discord_username, disc_hash, ts "
-            "FROM discord_claims ORDER BY ts").fetchall()
+            "SELECT code, email, discord_username, disc_hash, ts, "
+            "discord_id FROM discord_claims ORDER BY ts").fetchall()
     finally:
         con.close()
     return {"claims": [
         {"code": c, "email": e, "discord_username": u,
-         "disc_hash": h, "ts": t} for c, e, u, h, t in rows]}
+         "disc_hash": h, "ts": t, "discord_id": d or ""}
+        for c, e, u, h, t, d in rows]}
 
 
 # ---------- routes ----------
@@ -1233,6 +1294,60 @@ def discord_login(request: Request):
     return resp
 
 
+def _claim_state_payload(state: str):
+    """The signed claim token from /discord-claim/<code>/oauth, or
+    None. Login states are plain random strings, so a failed loads()
+    simply means 'this is a login, not a claim'."""
+    try:
+        data = signer.loads(state)
+    except Exception:
+        return None
+    if isinstance(data, dict) and data.get("claim"):
+        return data
+    return None
+
+
+def _finish_claim(request: Request, payload: dict, me: dict):
+    """Record a Discord claim from an OAuth identity: the member
+    agreed on the claim page (hash bound into the signed state) and
+    Discord itself vouches for the user ID, so the claim row carries
+    the exact ID and the bridge never has to resolve a typed name."""
+    code = str(payload.get("claim") or "")
+    if float(payload.get("exp") or 0) < time.time():
+        return _discord_deny(
+            "That claim link expired. Open your personal link and "
+            "tap the Discord button again.")
+    sub = _sub_by_invite_code(code) if CODE_RE.match(code) else None
+    if not sub:
+        return _discord_deny("That claim link is not valid anymore.")
+    try:
+        with open(DISC_PATH) as f:
+            disc_text = f.read()
+    except OSError:
+        return _discord_deny("Terms unavailable - contact the owner.")
+    d_hash = hashlib.sha256(disc_text.encode("utf-8")).hexdigest()
+    if payload.get("h") != d_hash:
+        return _discord_deny(
+            "The terms changed while you were signing in. Open your "
+            "personal link and tap the Discord button again.")
+    ip = (request.headers.get("x-forwarded-for", "").split(",")[0].strip()
+          or (request.client.host if request.client else ""))
+    con = _db()
+    try:
+        _ensure_claims_table(con)
+        con.execute(
+            "INSERT INTO discord_claims (code, email, discord_username,"
+            " disc_hash, ts, ip, discord_id) VALUES (?,?,?,?,?,?,?)",
+            (code, sub["email"], str(me.get("username") or ""),
+             d_hash, time.time(), ip, str(me.get("id") or "")))
+        con.commit()
+    finally:
+        con.close()
+    resp = HTMLResponse(CLAIM_DONE_PAGE, headers=NO_STORE)
+    resp.delete_cookie("sbyb_dc_state")
+    return resp
+
+
 @app.get("/auth/discord/callback")
 def discord_callback(request: Request, code: str = "",
                      state: str = ""):
@@ -1259,6 +1374,9 @@ def discord_callback(request: Request, code: str = "",
     me = _discord_user_get("/users/@me", access)
     if not me:
         return _discord_deny("Discord sign-in failed. Try again.")
+    claim_payload = _claim_state_payload(state)
+    if claim_payload is not None:
+        return _finish_claim(request, claim_payload, me)
     discord_id = str(me["id"])
     member = _discord_user_get(
         f"/users/@me/guilds/{DISCORD_GUILD_ID}/member", access)
